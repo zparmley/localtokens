@@ -13,13 +13,14 @@ interpret this file.
 Phases 1, 2, and 3 are implemented: `localtokens` counts tokens for the
 `claude`, `codex`, and `agy` harnesses, with `--after`, `--until`, `--now`,
 `--mark`, `--clear-mark`, `--after-mark`, and `--until-mark`. `uv run pytest`
-passes (92 tests). All work is committed on `main`. `zparmley` wants commits
-directly on `main`, without branches, for now.
+passes (92 tests). All work is committed on `main` and pushed to `origin`
+(`git@github.com:zparmley/localtokens.git`). `zparmley` wants commits directly
+on `main`, without branches, for now.
 
 ### Living Docs
 
-- [README.md](README.md) — Project description, usage, and development
-  commands.
+- [README.md](README.md) — Install, usage, key and mark rules, what the
+  number includes, errors, and limits.
 - [docs/roadmap.md](docs/roadmap.md) — Roadmap; the specifications of phases
   1 to 3, their status, and verified log format facts.
 
@@ -38,7 +39,6 @@ directly on `main`, without branches, for now.
 - `zparmley`: run User Story 1 by hand from a separate terminal tab, check
   the count for a `claude` session that used subagents, and review the agent
   decisions D-035 through D-039.
-- Commit the phase 3 work when `zparmley` asks.
 - Resolve Q-012 when an `agy` session with child conversations exists to
   inspect.
 - Phase 4 (per-model features) in `docs/roadmap.md`.
@@ -800,3 +800,44 @@ full list of format facts.
   The unknown harness name in tests is now `cursor`.
 - `README.md`, `docs/roadmap.md` — Added `agy` usage and the phase 3
   specification.
+
+## 2026-12-10.8 Rewrite `README.md` and push to `origin`
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: docs
+
+### Summary
+
+Committed phase 3, rewrote `README.md` so that it is accurate for all three
+harnesses, and pushed `main` to `origin`.
+
+### Outcomes
+
+- `README.md` now has install steps, the key and range rules, the mark rules,
+  a table of what the number includes for each harness, the error cases, and
+  a `Limits` section.
+- `main` is pushed to `origin` (`git@github.com:zparmley/localtokens.git`).
+- Verification: `uv run pytest` passes (92 passed). The `uv tool install`
+  commands in `README.md` were not run.
+
+### Findings
+
+- The repository has the remote `origin`; `zparmley` added it during the day.
+  Before this session, `origin/main` was at the `--clear-mark` commit.
+- Errors that the earlier `README.md` had: the development command
+  `uv run localtokens` had no `--harness` and is a usage error; the text said
+  that stdout always holds the number, but `--mark` and `--clear-mark` print
+  nothing; the roadmap link described phase 1 only.
+
+### Next Steps
+
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
+  the count for a `claude` session that used subagents, and review the agent
+  decisions D-035 through D-039.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- Phase 4 (per-model features) in `docs/roadmap.md`.
+
+### Changelog
+
+- `README.md` — Rewritten.
