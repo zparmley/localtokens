@@ -130,3 +130,34 @@ def test_a_line_without_a_newline_is_not_a_line_yet(codex_session: FakeCodex) ->
         log.write('{"type": "token_usage_record", "payl')
     assert harness(codex_session).get_now() == 6
     assert total(codex_session) == 1110
+
+
+def test_categories_do_not_overlap(codex_session: FakeCodex) -> None:
+    record = usage_record(7, 0)
+    record["payload"]["usage"] = {
+        "input_tokens": 100,
+        "cached_input_tokens": 60,
+        "cache_write_input_tokens": 15,
+        "output_tokens": 30,
+        "reasoning_output_tokens": 20,
+        "total_tokens": 130,
+    }
+    codex_session.append_log([record])
+    usage = harness(codex_session).get_token_usages(after=6)[0]
+    assert (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens, usage.output_tokens) == (25, 60, 15, 30)
+    assert usage.tokens == 130
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"input_tokens": 10, "output_tokens": 5, "total_tokens": 16},
+        {"input_tokens": 10, "cached_input_tokens": 11, "output_tokens": 5, "total_tokens": 15},
+    ],
+)
+def test_a_usage_record_with_parts_that_do_not_add_up_is_an_error(codex_session: FakeCodex, usage: dict) -> None:
+    record = usage_record(7, 0)
+    record["payload"]["usage"] = usage
+    codex_session.append_log([record])
+    with pytest.raises(SessionError, match="line 7 has a token_usage_record"):
+        harness(codex_session).get_token_usages()

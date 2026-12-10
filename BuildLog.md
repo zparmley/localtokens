@@ -12,8 +12,10 @@ interpret this file.
 
 Phases 1, 2, and 3 are implemented: `localtokens` counts tokens for the
 `claude`, `codex`, and `agy` harnesses, with `--after`, `--until`, `--now`,
-`--mark`, `--clear-mark`, `--after-mark`, and `--until-mark`. `uv run pytest`
-passes (92 tests). All work is committed on `main` and pushed to `origin`
+`--mark`, `--clear-mark`, `--after-mark`, `--until-mark`, and `--breakdown`.
+A session is selected by directory (`--harness`), by ID (`--session`), or by
+the process that runs the command (`--auto-select-by-pid`). `uv run pytest`
+passes (130 tests). All work is committed on `main` and pushed to `origin`
 (`git@github.com:zparmley/localtokens.git`). `zparmley` wants commits directly
 on `main`, without branches, for now.
 
@@ -33,12 +35,21 @@ on `main`, without branches, for now.
   fails for a session that has child conversations (D-038). A proposal: read
   the `steps` of each child database and give each usage a key by timestamp,
   as in D-017 (field 1 of `steps.metadata` looks like a timestamp).
+- **Q-013**: Do `codex` and `agy` set `CODEX_THREAD_ID` and
+  `ANTIGRAVITY_CONVERSATION_ID` for the commands that they run? The names are
+  in the binaries, but no command was run inside these harnesses to check.
+  `--auto-select-by-pid` for `codex` and `agy` depends on the answer. To
+  check: ask each harness to run `localtokens --auto-select-by-pid --now`.
 
 ### Next Steps
 
+- Commit and push the `--breakdown` and session selection work when
+  `zparmley` asks.
+- Resolve Q-013: run `localtokens --auto-select-by-pid --now` from inside a
+  `codex` session and an `agy` session.
 - `zparmley`: run User Story 1 by hand from a separate terminal tab, check
   the count for a `claude` session that used subagents, and review the agent
-  decisions D-035 through D-039.
+  decisions D-035 through D-039, D-041, and D-047 through D-049.
 - Resolve Q-012 when an `agy` session with child conversations exists to
   inspect.
 - Phase 4 (per-model features) in `docs/roadmap.md`.
@@ -841,3 +852,232 @@ harnesses, and pushed `main` to `origin`.
 ### Changelog
 
 - `README.md` — Rewritten.
+
+## 2026-12-10.9 Add token categories and `--breakdown`
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli, harness, models
+
+### Summary
+
+Added four token categories to `TokenUsage` for all three harnesses, and the
+`--breakdown` flag that prints them. The total that the CLI prints did not
+change for any real session.
+
+### Outcomes
+
+- `TokenUsage` carries `input_tokens`, `cache_read_tokens`,
+  `cache_write_tokens`, and `output_tokens`. `tokens` is now a property: the
+  sum of the four.
+- `localtokens --breakdown` prints the four categories and the total, for the
+  selected range.
+- Verification: `uv run pytest` passes (104 passed). Against real sessions:
+  for `claude`, the `--breakdown` total was equal to the plain count for the
+  same range; for `codex`, each category was equal to the value derived from
+  the cumulative `thread_token_usage` of `codex` (input 489238 - 464768 =
+  24470); for `agy`, the total was 297209760, as before the change.
+- The files are not committed.
+
+### Decisions
+
+- **D-040**: By `zparmley`: report token use in four normalized categories
+  (input, cache read, cache write, output), as an option. The plain count
+  stays the default.
+- **D-041**: By the agent, not reviewed: for `codex`, `cache_write_input_tokens`
+  is a part of `input_tokens`, like `cached_input_tokens`. The `input` category
+  is `input_tokens` minus both — `total_tokens` is `input_tokens +
+  output_tokens` in all 223 inspected records, so a field outside
+  `input_tokens` would not be in the total. No record has a non-zero
+  `cache_write_input_tokens`, so this is not verified. The total is correct
+  in both cases; only the split between `input` and `cache_write` can be
+  wrong.
+- **D-042**: By the agent, not reviewed: the flag is `--breakdown`. The output
+  is five lines, `name number`, in the order `input`, `cache_read`,
+  `cache_write`, `output`, `total`. `--breakdown` with `--now`, `--mark`, or
+  `--clear-mark` is a usage error. (Rejected: JSON output; a thinking
+  sub-figure of output, which `zparmley` did not ask for)
+- **D-043**: By the agent: `CodexHarness` fails if a usage record has
+  `input_tokens + output_tokens` not equal to `total_tokens`, or cached tokens
+  greater than `input_tokens` — The category arithmetic depends on these
+  rules (D-004).
+
+### Findings
+
+- All three harnesses report thinking or reasoning tokens as a part of output:
+  `usage.output_tokens_details.thinking_tokens` (`claude`, seen in one
+  session), `reasoning_output_tokens` (`codex`), `thinking_output_tokens`
+  (`agy`).
+- `claude` and `agy` report input and cache tokens as separate numbers.
+  `codex` nests the cached tokens inside `input_tokens`.
+- In real sessions, cache read tokens are most of the total (for example,
+  `claude`: 2656614 of 2827510).
+
+### Next Steps
+
+- Commit and push the `--breakdown` work when `zparmley` asks.
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
+  the count for a `claude` session that used subagents, and review the agent
+  decisions D-035 through D-039, D-041, and D-042.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- Phase 4 (per-model features) in `docs/roadmap.md`.
+
+### Changelog
+
+- `src/localtokens/models.py` — `TokenUsage` has four category fields;
+  `tokens` is a property; added `CATEGORIES`.
+- `src/localtokens/harnesses/claude.py`, `codex.py`, `agy.py` — Fill the
+  category fields. `codex.py` validates the usage record.
+- `src/localtokens/cli.py` — Added `--breakdown`.
+- `tests/` — Added category and `--breakdown` tests for each harness.
+- `README.md`, `docs/roadmap.md` — Documented the categories and
+  `--breakdown`.
+
+## 2026-12-10.10 Make `--breakdown` print JSON
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli
+
+### Summary
+
+Changed the output of `--breakdown` from text lines to JSON, as `zparmley`
+asked.
+
+### Outcomes
+
+- `localtokens --breakdown` prints one JSON object on one line:
+  `{"input": N, "cache_read": N, "cache_write": N, "output": N, "total": N}`.
+- Verification: `uv run pytest` passes (104 passed). The JSON output was
+  checked against the real `claude` and `codex` sessions in this directory.
+- The `--breakdown` files are not committed.
+
+### Decisions
+
+- **D-044**: By `zparmley`: `--breakdown` prints JSON by default, not text.
+  The agent chose one object on one line, with the keys in the order `input`,
+  `cache_read`, `cache_write`, `output`, `total`. No text format exists.
+  (Supersedes the output format in D-042; the flag name and the flag
+  combinations of D-042 stay valid.)
+
+### Next Steps
+
+- Commit and push the `--breakdown` work when `zparmley` asks.
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
+  the count for a `claude` session that used subagents, and review the agent
+  decisions D-035 through D-039 and D-041.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- Phase 4 (per-model features) in `docs/roadmap.md`.
+
+### Changelog
+
+- `src/localtokens/cli.py` — `--breakdown` prints JSON.
+- `tests/test_cli.py`, `README.md`, `docs/roadmap.md` — Updated for JSON.
+
+## 2026-12-10.11 Add `--session` and `--auto-select-by-pid`
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli, harness
+
+### Summary
+
+Added two more ways to select a session: by ID with `--session`, and by the
+process that runs the command with `--auto-select-by-pid`. The selection by
+directory did not change. `--auto-select-by-pid` is verified on a real session
+for `claude` only.
+
+### Outcomes
+
+- `localtokens --harness=NAME --session=ID` selects the session with that ID
+  for each harness, also if the session is ended or from another directory.
+- `localtokens --auto-select-by-pid` selects the harness and the session that
+  started the command.
+- The error for more than one running session now points to `--session=ID`.
+- Verification: `uv run pytest` passes (130 passed). Real checks: from inside
+  the `claude` session of this work, `--auto-select-by-pid --now` selected
+  that session (through `uv run`); `--session` gave the known totals for an
+  ended `codex` session (57657) and an ended `agy` session (227459).
+- Not verified: `--auto-select-by-pid` from inside `codex` or `agy` (Q-013).
+- The files are not committed.
+
+### Decisions
+
+- **D-045**: By `zparmley`: `--session=ID` selects a session by ID. Without
+  it, one running session in the directory is selected, and more than one is
+  an error that lists the session IDs (as D-018).
+- **D-046**: By `zparmley`: `--auto-select-by-pid` links the `localtokens`
+  process to the running harness that started it, and selects the harness and
+  the session, also if more than one session runs. `--harness` is then not
+  given. (Amends D-012)
+- **D-047**: By the agent, not reviewed: `--session=ID` checks only that the
+  session exists. The session can be ended and can be from another directory
+  — `zparmley` wrote "if session uuid exists, selects that one", and an
+  explicit ID leaves nothing to resolve. D-015 and D-018 apply only without
+  `--session`.
+- **D-048**: By the agent, not reviewed: the link for `claude` is the nearest
+  parent process with a session record. The link for `codex` is
+  `$CODEX_THREAD_ID`, and for `agy` `$ANTIGRAVITY_CONVERSATION_ID`; the named
+  session must hold its lock. Exactly one harness must give a link —
+  A parent process ID identifies a `claude` session but not a `codex` thread.
+  (Rejected: `$CLAUDE_CODE_SESSION_ID` for `claude`, because the process
+  ladder is verified and gives the nearest session; a guess from the working
+  directory, which is a fallback)
+- **D-049**: By the agent: a session ID must match
+  `[A-Za-z0-9][A-Za-z0-9_-]*`, and `--auto-select-by-pid` cannot be combined
+  with `--harness` or `--session`. `--session` cannot be combined with
+  `--clear-mark`.
+
+### Findings
+
+- Claude Code runs commands as child processes of the `claude` process, whose
+  process ID names `~/.claude/sessions/{pid}.json`. It also sets
+  `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`, and `CLAUDECODE=1` for commands.
+- One `codex app-server` process holds the lock of every thread and has the
+  `codex-code-mode-host` child process. The process ladder of a command
+  therefore cannot identify the thread.
+- The `codex` binary contains the names `CODEX_THREAD_ID` and
+  `CODEX_TOOL_CALL_ID`. The `agy` binary contains
+  `ANTIGRAVITY_CONVERSATION_ID`.
+- The `agy` process itself holds the presence lock of its conversation
+  (`lsof` on the lock file shows the `agy` process ID). A link from a parent
+  `agy` process ID to its conversation is possible with `lsof`, if Q-013 has
+  the answer "no" for `agy`.
+- `ancestor_pids()` in `src/localtokens/processes.py` reads parent process IDs
+  with `ps -o ppid= -p PID`, which works on macOS and Linux.
+- `ClaudeHarness.session_from_process()` does not compare the `procStart`
+  field of the session record with the start time of the process.
+
+### Open Questions
+
+- **Q-013**: Do `codex` and `agy` set `CODEX_THREAD_ID` and
+  `ANTIGRAVITY_CONVERSATION_ID` for the commands that they run? The names are
+  in the binaries, but no command was run inside these harnesses to check.
+  `--auto-select-by-pid` for `codex` and `agy` depends on the answer. To
+  check: ask each harness to run `localtokens --auto-select-by-pid --now`.
+
+### Next Steps
+
+- Commit and push the `--breakdown` and session selection work when
+  `zparmley` asks.
+- Resolve Q-013: run `localtokens --auto-select-by-pid --now` from inside a
+  `codex` session and an `agy` session.
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
+  the count for a `claude` session that used subagents, and review the agent
+  decisions D-035 through D-039, D-041, and D-047 through D-049.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- Phase 4 (per-model features) in `docs/roadmap.md`.
+
+### Changelog
+
+- `src/localtokens/processes.py` — Added `ancestor_pids()`.
+- `src/localtokens/harnesses/base.py` — Added `session_from_process()` to the
+  `Harness` protocol, and `validate_session_id()`.
+- `src/localtokens/harnesses/__init__.py` — Added `auto_select()`;
+  `get_harness()` takes a session ID.
+- `src/localtokens/harnesses/claude.py`, `codex.py`, `agy.py` — The
+  constructors take a session ID; added `session_from_process()`.
+- `src/localtokens/cli.py` — Added `--session` and `--auto-select-by-pid`;
+  `--harness` is optional at the parser level.
+- `tests/test_session_selection.py` — Added.
+- `README.md`, `docs/roadmap.md` — Documented session selection.

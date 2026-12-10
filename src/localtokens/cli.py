@@ -1,5 +1,6 @@
 """The `localtokens` command line interface."""
 
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,9 +10,10 @@ from cyclopts import App, Parameter
 from cyclopts.exceptions import CycloptsError
 
 from localtokens.errors import LocalTokensError
-from localtokens.harnesses import get_harness, require_known_harness
+from localtokens.harnesses import auto_select, get_harness, require_known_harness
 from localtokens.harnesses.base import validate_range
 from localtokens.marks import clear_mark, read_mark, write_mark
+from localtokens.models import CATEGORIES
 
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -33,7 +35,9 @@ Flag = Annotated[bool, Parameter(negative="")]
 @app.default
 def count(
     *,
-    harness: str,
+    harness: str | None = None,
+    session: str | None = None,
+    auto_select_by_pid: Flag = False,
     after: int | None = None,
     until: int | None = None,
     after_mark: Flag = False,
@@ -41,14 +45,22 @@ def count(
     now: Flag = False,
     mark: Flag = False,
     clear_mark_: Annotated[bool, Parameter(name="--clear-mark", negative="")] = False,
+    breakdown: Flag = False,
 ) -> None:
     """Print the number of tokens the session has used.
 
     Parameters
     ----------
     harness
-        The agent harness that runs in this directory: agy, claude, or
-        codex.
+        The agent harness: agy, claude, or codex. Required, unless
+        --auto-select-by-pid is used. Without --session, exactly one session
+        of the harness must run in this directory.
+    session
+        The ID of the session to count. The session can be ended, and can be
+        from another directory.
+    auto_select_by_pid
+        Select the harness and the session that started this command. Use
+        this when the harness itself runs localtokens.
     after
         Count only tokens after this key (the key itself is not included).
     until
@@ -64,6 +76,9 @@ def count(
     clear_mark_
         Remove the mark of the harness from .localtokens-mark. This does not
         need a running session.
+    breakdown
+        Print the count in categories as one JSON object with the keys
+        input, cache_read, cache_write, output, and total.
     """
     range_flags = {
         "--after": after is not None,
@@ -81,6 +96,8 @@ def count(
             f"{used_actions[0]} cannot be combined with "
             f"{', '.join(used_range_flags)}."
         )
+    if used_actions and breakdown:
+        raise UsageError(f"{used_actions[0]} cannot be combined with --breakdown.")
     if after is not None and after_mark:
         raise UsageError("--after cannot be combined with --after-mark.")
     if until is not None and until_mark:
@@ -90,27 +107,46 @@ def count(
             "--after-mark cannot be combined with --until-mark: the range is empty."
         )
 
+    if auto_select_by_pid and (harness is not None or session is not None):
+        raise UsageError(
+            "--auto-select-by-pid cannot be combined with --harness or --session."
+        )
+    if not auto_select_by_pid and harness is None:
+        raise UsageError("--harness is required, unless --auto-select-by-pid is used.")
+    if session is not None and clear_mark_:
+        raise UsageError("--session cannot be combined with --clear-mark.")
+
     cwd = Path.cwd()
+    if auto_select_by_pid:
+        harness, session = auto_select()
+    assert harness is not None
     if clear_mark_:
         require_known_harness(harness)
         clear_mark(cwd, harness)
         return
-    session = get_harness(harness, cwd)
+    resolved = get_harness(harness, cwd, session)
 
     if now:
-        print(session.get_now())
+        print(resolved.get_now())
         return
     if mark:
-        write_mark(cwd, harness, session.get_session_id(), session.get_now())
+        write_mark(cwd, harness, resolved.get_session_id(), resolved.get_now())
         return
 
     if after_mark:
-        after = read_mark(cwd, harness, session.get_session_id())
+        after = read_mark(cwd, harness, resolved.get_session_id())
     if until_mark:
-        until = read_mark(cwd, harness, session.get_session_id())
-    validate_range(after, until, session.get_now())
-    usages = session.get_token_usages(after=after, until=until)
-    print(sum(usage.tokens for usage in usages))
+        until = read_mark(cwd, harness, resolved.get_session_id())
+    validate_range(after, until, resolved.get_now())
+    usages = resolved.get_token_usages(after=after, until=until)
+    total = sum(usage.tokens for usage in usages)
+    if not breakdown:
+        print(total)
+        return
+    counts = {
+        name: sum(usage.category(name) for usage in usages) for name in CATEGORIES
+    }
+    print(json.dumps(counts | {"total": total}))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

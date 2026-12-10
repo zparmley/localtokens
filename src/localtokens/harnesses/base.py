@@ -1,19 +1,38 @@
 """The interface between `localtokens` and one coding agent harness."""
 
+import re
+from collections.abc import Mapping
 from typing import Protocol
 
-from localtokens.errors import RangeError
+from localtokens.errors import RangeError, SessionError
 from localtokens.models import Key, TokenUsage
 
 
 class Harness(Protocol):
     """All harness-specific knowledge lives behind this protocol (D-005).
 
-    An implementation is constructed with the working directory and resolves
-    exactly one session for that directory, or raises `SessionError`.
+    An implementation is constructed with the working directory and,
+    optionally, a session ID.
+
+    - Without a session ID, it resolves the one session of the harness that
+      runs in the working directory, or raises `SessionError`.
+    - With a session ID (`--session`), it selects that session if it exists,
+      running or not, in any directory, or raises `SessionError`.
     """
 
     name: str
+
+    @classmethod
+    def session_from_process(
+        cls, ancestors: list[int], environ: Mapping[str, str]
+    ) -> str | None:
+        """Return the ID of the session that started this process, if any.
+
+        `ancestors` are the parent process IDs, nearest first. Return None if
+        this harness did not start the process. Used by
+        `--auto-select-by-pid`.
+        """
+        ...
 
     def get_session_id(self) -> str:
         """Return the ID of the resolved session."""
@@ -28,6 +47,19 @@ class Harness(Protocol):
     ) -> list[TokenUsage]:
         """Return the token spends with `after < key <= until`."""
         ...
+
+
+_SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def validate_session_id(harness: str, session: str) -> str:
+    """Return `session`, or raise if it cannot be a session ID.
+
+    Session IDs become parts of file names and glob patterns.
+    """
+    if not _SESSION_ID.fullmatch(session):
+        raise SessionError(f"{session!r} is not a valid {harness} session ID.")
+    return session
 
 
 def validate_range(after: Key | None, until: Key | None, now: Key) -> None:

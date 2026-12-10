@@ -86,7 +86,8 @@ Key = int  # phase 1: a 1-based line number in the main session log
 class TokenUsage(BaseModel):
     harness: str
     key: Key                  # where in the session the spend occurred
-    tokens: int               # see "Token Count Definition"
+    tokens: int               # see "Token Count Definition"; since D-040 the
+                              # sum of four category fields
     cost: float | None = None
     model: str | None = None
 
@@ -207,7 +208,8 @@ is the value that `localtokens --now --harness=NAME` prints.
 - `localtokens --harness NAME --now`
 - `localtokens --harness NAME --mark`
 - `localtokens --harness NAME --clear-mark`
-- `--harness` is required (D-012).
+- `--harness` is required (D-012), unless `--auto-select-by-pid` is used
+  (D-046). See [Session Selection](#session-selection).
 - `--now`, `--mark`, and `--clear-mark` cannot be combined with each other or
   with any range flag.
 - `--after` cannot be combined with `--after-mark`. `--until` cannot be
@@ -382,6 +384,63 @@ is `steps.idx`, so `agy` keys are 0-based and `--now` prints the highest
   `localtokens` finds that session only from the workspace directory.
 - `AgyHarness` opens the databases with `mode=ro`. SQLite then creates empty
   `-shm` and `-wal` files next to a database that has none.
+
+## Session Selection
+
+Implemented on 2026-12-10 (`2026-12-10.11` entry in `BuildLog.md`), by D-045
+through D-049. Three ways select the session:
+
+1. `--harness=NAME`: the one session of the harness that runs in the working
+   directory. None is an error. More than one is an error that lists the
+   session IDs.
+2. `--harness=NAME --session=ID`: the session with that ID, if it exists. The
+   harness does not check that the session runs or that it belongs to the
+   working directory. Existence means: for `claude`, one log
+   `~/.claude/projects/*/{ID}.jsonl`; for `codex`, one thread log
+   `rollout-*-{ID}.jsonl` whose `session_meta` has that `id`; for `agy`, the
+   database `conversations/{ID}.db`. A session ID must match
+   `[A-Za-z0-9][A-Za-z0-9_-]*`, because it becomes a part of a glob pattern.
+3. `--auto-select-by-pid`: the harness and session that started the
+   `localtokens` process. `Harness.session_from_process(ancestors, environ)`
+   gives the link for each harness. Exactly one harness must give a link.
+   - `claude`: the nearest parent process ID that has a session record
+     `~/.claude/sessions/{pid}.json`. Verified on a real session, also through
+     `uv run`.
+   - `codex`: `$CODEX_THREAD_ID`, and the thread lock must be held. One
+     `codex` app server process runs the commands of all threads, so a parent
+     process ID cannot identify the thread.
+   - `agy`: `$ANTIGRAVITY_CONVERSATION_ID`, and the presence lock must be
+     held.
+
+Open (Q-013): the `codex` and `agy` variable names are from the programs'
+binaries. It is not verified that the harnesses set the variables for the
+commands that they run.
+
+Other facts: Claude Code sets `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` for
+its commands; `localtokens` does not use them. A harness that runs inside a
+command of another harness gives two links for `codex` or `agy`, which is an
+error.
+
+## Token Categories and `--breakdown`
+
+Implemented on 2026-12-10 (`2026-12-10.9` entry in `BuildLog.md`), by D-040.
+
+- `TokenUsage` has four categories that do not overlap: `input_tokens`,
+  `cache_read_tokens`, `cache_write_tokens`, `output_tokens`. `tokens` is
+  their sum. `output_tokens` includes thinking or reasoning tokens.
+- `claude`: `input_tokens`, `cache_read_input_tokens`,
+  `cache_creation_input_tokens`, `output_tokens` map directly.
+- `codex`: `cached_input_tokens` and `cache_write_input_tokens` are treated as
+  parts of `input_tokens`, so the `input` category is `input_tokens` minus
+  both (D-041). `CodexHarness` fails if `input_tokens + output_tokens` is not
+  `total_tokens`, or if the `input` category is negative. Verified on 223
+  usage records; `cache_write_input_tokens` was 0 in all of them.
+- `agy`: fields 2, 5, 4, and 3 of the usage message map directly.
+- `localtokens --breakdown` prints one JSON object on one line, with the keys
+  `input`, `cache_read`, `cache_write`, `output`, and `total` (D-042, D-044). The flag works
+  with the range flags and not with `--now`, `--mark`, or `--clear-mark`.
+- Not done: a thinking or reasoning sub-figure of `output`. All three
+  harnesses record it.
 
 ## Phase 4: Per-Model Features
 

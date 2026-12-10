@@ -150,3 +150,10 @@ def test_read_fields_reads_each_wire_type() -> None:
 def test_read_fields_rejects_bytes_that_are_not_a_message(message: bytes) -> None:
     with pytest.raises(ProtobufError):
         list(read_fields(message))
+
+
+def test_usage_has_the_four_categories(agy_session: FakeAgy) -> None:
+    usage = harness(agy_session).get_token_usages(after=4)[0]
+    # Step 5 is (input, output, cache write, cache read) = (100, 200, 300, 400).
+    assert (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens, usage.output_tokens) == (100, 400, 300, 200)
+    assert usage.tokens == 1000

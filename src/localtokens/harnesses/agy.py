@@ -19,13 +19,13 @@ All file locations and formats here are internal to `agy` and can change.
 import json
 import os
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from localtokens.errors import SessionError
-from localtokens.harnesses.base import in_range
+from localtokens.harnesses.base import in_range, validate_session_id
 from localtokens.harnesses.locks import lock_is_held
 from localtokens.harnesses.protobuf import (
     LENGTH_DELIMITED,
@@ -35,11 +35,15 @@ from localtokens.harnesses.protobuf import (
 )
 from localtokens.models import Key, TokenUsage
 
+CONVERSATION_ID_VARIABLE = "ANTIGRAVITY_CONVERSATION_ID"
+
 # Field numbers, read from the message descriptor in the agy 1.5.26 binary.
 _STEP_METADATA_MODEL_USAGE = 9
+# Input tokens (2) do not include the cache tokens (4, 5). Output tokens (3)
+# are the thinking (9) plus the response (10) output tokens.
 _USAGE_TOKEN_FIELDS = {
     2: "input_tokens",
-    3: "output_tokens",  # thinking (9) plus response (10) output tokens
+    3: "output_tokens",
     4: "cache_write_tokens",
     5: "cache_read_tokens",
 }
@@ -59,18 +63,22 @@ def _connect(path: Path) -> sqlite3.Connection:
         raise SessionError(f"Cannot open agy database {path}: {error}") from error
 
 
-def _usage_tokens(metadata: bytes) -> int | None:
-    """Return the token count in a step's metadata, or None if it has none."""
-    tokens: int | None = None
+def _usage_tokens(metadata: bytes) -> dict[str, int] | None:
+    """Return the token counts in a step's metadata, or None if it has none.
+
+    The result maps each name in `_USAGE_TOKEN_FIELDS` to its count.
+    """
+    tokens: dict[str, int] | None = None
     for number, wire_type, value in read_fields(metadata):
         if number != _STEP_METADATA_MODEL_USAGE or wire_type != LENGTH_DELIMITED:
             continue
         assert isinstance(value, bytes)
-        tokens = tokens or 0
+        if tokens is None:
+            tokens = dict.fromkeys(_USAGE_TOKEN_FIELDS.values(), 0)
         for usage_number, usage_wire_type, usage_value in read_fields(value):
             if usage_number in _USAGE_TOKEN_FIELDS and usage_wire_type == VARINT:
                 assert isinstance(usage_value, int)
-                tokens += usage_value
+                tokens[_USAGE_TOKEN_FIELDS[usage_number]] += usage_value
     return tokens
 
 
@@ -80,23 +88,60 @@ class AgyHarness:
     def __init__(
         self,
         cwd: Path,
+        session: str | None = None,
         home: Path | None = None,
         is_locked: Callable[[Path], bool] = lock_is_held,
     ) -> None:
         self._cwd = cwd
-        self._agy_dir = (
-            (home if home is not None else Path.home()) / ".gemini" / "antigravity-cli"
-        )
+        self._agy_dir = self._data_dir(home)
         self._index = self._agy_dir / "conversation_summaries.db"
         self._is_locked = is_locked
-        self._session_id = self._resolve_session_id()
+        self._session_id = (
+            validate_session_id(self.name, session)
+            if session is not None
+            else self._resolve_session_id()
+        )
         self._database = self._agy_dir / "conversations" / f"{self._session_id}.db"
+        if not self._database.is_file() and session is not None:
+            raise SessionError(
+                f"No agy session {self._session_id} found: no database "
+                f"{self._database}."
+            )
         if not self._database.is_file():
             raise SessionError(
                 f"Agy conversation {self._session_id} is running but has no "
                 f"database {self._database} yet."
             )
         self._refuse_child_conversations()
+
+    @staticmethod
+    def _data_dir(home: Path | None) -> Path:
+        return (home if home is not None else Path.home()) / ".gemini" / "antigravity-cli"
+
+    @classmethod
+    def session_from_process(
+        cls,
+        ancestors: list[int],
+        environ: Mapping[str, str],
+        home: Path | None = None,
+        is_locked: Callable[[Path], bool] = lock_is_held,
+    ) -> str | None:
+        """Read the conversation ID from `$ANTIGRAVITY_CONVERSATION_ID`.
+
+        The conversation must be running.
+        """
+        conversation_id = environ.get(CONVERSATION_ID_VARIABLE)
+        if conversation_id is None:
+            return None
+        validate_session_id(cls.name, conversation_id)
+        lock = cls._data_dir(home) / "presence" / f"{conversation_id}.lock"
+        if not is_locked(lock):
+            raise SessionError(
+                f"${CONVERSATION_ID_VARIABLE} names agy conversation "
+                f"{conversation_id}, but that conversation is not running "
+                f"(no held lock {lock})."
+            )
+        return conversation_id
 
     def get_session_id(self) -> str:
         return self._session_id
@@ -130,7 +175,7 @@ class AgyHarness:
                     f"that localtokens cannot read: {error}"
                 ) from error
             if tokens is not None:
-                usages.append(TokenUsage(harness=self.name, key=key, tokens=tokens))
+                usages.append(TokenUsage(harness=self.name, key=key, **tokens))
         return usages
 
     def _query(self, path: Path, sql: str, parameters: tuple = ()) -> list[tuple]:
@@ -194,7 +239,7 @@ class AgyHarness:
         if len(found) > 1:
             raise SessionError(
                 f"More than one running agy session found for {target}: "
-                f"{', '.join(found)}."
+                f"{', '.join(found)}. Select one with --session=ID."
             )
         return found[0]
 

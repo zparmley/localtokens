@@ -12,7 +12,7 @@ change. `docs/roadmap.md` records what was verified and when.
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from localtokens.errors import SessionError
-from localtokens.harnesses.base import in_range
+from localtokens.harnesses.base import in_range, validate_session_id
 from localtokens.harnesses.jsonl import MainLogClock, read_lines, read_timestamp
 from localtokens.models import Key, TokenUsage
 
@@ -33,21 +33,13 @@ class _Usage(BaseModel):
     cache_creation_input_tokens: int = 0
     cache_read_input_tokens: int = 0
 
-    def total(self) -> int:
-        return (
-            self.input_tokens
-            + self.output_tokens
-            + self.cache_creation_input_tokens
-            + self.cache_read_input_tokens
-        )
-
 
 class _Response(BaseModel):
     """One API response, after duplicate lines are merged."""
 
     line: int
     timestamp: datetime | None
-    tokens: int
+    usage: _Usage
     model: str | None
 
 
@@ -97,7 +89,7 @@ def _read_responses(path: Path) -> tuple[int, list[_Response], list[tuple[dateti
         by_id[response_id] = _Response(
             line=number,
             timestamp=timestamp,
-            tokens=usage.total(),
+            usage=usage,
             model=model if isinstance(model, str) else None,
         )
     return count, list(by_id.values()), timestamps
@@ -109,14 +101,52 @@ class ClaudeHarness:
     def __init__(
         self,
         cwd: Path,
+        session: str | None = None,
         home: Path | None = None,
         is_running: Callable[[int], bool] = pid_is_running,
     ) -> None:
         self._cwd = cwd
         self._claude_dir = (home if home is not None else Path.home()) / ".claude"
         self._is_running = is_running
-        self._session_id = self._resolve_session_id()
+        self._selected = session is not None
+        self._session_id = (
+            validate_session_id(self.name, session)
+            if session is not None
+            else self._resolve_session_id()
+        )
         self._log = self._resolve_log()
+
+    @classmethod
+    def session_from_process(
+        cls,
+        ancestors: list[int],
+        environ: Mapping[str, str],
+        home: Path | None = None,
+    ) -> str | None:
+        """Find the nearest parent process that has a claude session record.
+
+        Claude Code writes `~/.claude/sessions/{pid}.json` for its own process
+        and runs commands as child processes.
+        """
+        sessions_dir = (home if home is not None else Path.home()) / ".claude" / "sessions"
+        for pid in ancestors:
+            record_path = sessions_dir / f"{pid}.json"
+            try:
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as error:
+                raise SessionError(
+                    f"Cannot read claude session record {record_path}: {error!r}"
+                ) from error
+            session_id = record.get("sessionId") if isinstance(record, dict) else None
+            if not isinstance(record, dict) or record.get("pid") != pid or not isinstance(session_id, str):
+                raise SessionError(
+                    f"Claude session record {record_path} does not name "
+                    f"process {pid} and a session ID."
+                )
+            return session_id
+        return None
 
     def get_session_id(self) -> str:
         return self._session_id
@@ -133,7 +163,13 @@ class ClaudeHarness:
         keyed.extend(self._subagent_responses(timestamps))
         return [
             TokenUsage(
-                harness=self.name, key=key, tokens=response.tokens, model=response.model
+                harness=self.name,
+                key=key,
+                input_tokens=response.usage.input_tokens,
+                cache_read_tokens=response.usage.cache_read_input_tokens,
+                cache_write_tokens=response.usage.cache_creation_input_tokens,
+                output_tokens=response.usage.output_tokens,
+                model=response.model,
             )
             for key, response in sorted(keyed, key=lambda pair: pair[0])
             if in_range(key, after, until)
@@ -202,7 +238,8 @@ class ClaudeHarness:
                 f"{session_id} (pid {pid})" for session_id, pid in sorted(found.items())
             )
             raise SessionError(
-                f"More than one running claude session found for {target}: {listing}."
+                f"More than one running claude session found for {target}: "
+                f"{listing}. Select one with --session=ID."
             )
         return next(iter(found))
 
@@ -212,6 +249,11 @@ class ClaudeHarness:
         # depend on the encoding rules.
         projects_dir = self._claude_dir / "projects"
         logs = sorted(projects_dir.glob(f"*/{self._session_id}.jsonl"))
+        if not logs and self._selected:
+            raise SessionError(
+                f"No claude session {self._session_id} found: no session log "
+                f"in {projects_dir}."
+            )
         if not logs:
             raise SessionError(
                 f"Claude session {self._session_id} is running but has no "

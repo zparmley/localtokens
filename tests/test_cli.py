@@ -106,6 +106,9 @@ def test_range_errors(session: FakeClaude, capsys, argv: list[str], message: str
         [],
         [C, "--now", "--mark"],
         [C, "--clear-mark", "--mark"],
+        [C, "--now", "--breakdown"],
+        [C, "--mark", "--breakdown"],
+        [C, "--clear-mark", "--breakdown"],
         [C, "--clear-mark", "--now"],
         [C, "--clear-mark", "--after=1"],
         [C, "--clear-mark", "--until-mark"],
@@ -222,3 +225,37 @@ def test_agy_commands(agy_session: FakeAgy, capsys) -> None:
     agy_session.add_step(6, usage=(1, 1, 1, 1))
     assert run(capsys, A, "--after-mark") == (0, "4\n", "")
     assert run(capsys, A, "--until-mark") == (0, "1110\n", "")
+
+
+def test_breakdown_prints_four_categories_and_the_total(session: FakeClaude, capsys) -> None:
+    # MAIN_LOG tokens are (input, cache write, cache read, output).
+    assert run(capsys, C, "--breakdown") == (
+        0,
+        '{"input": 111, "cache_read": 333, "cache_write": 222, "output": 444, "total": 1110}\n',
+        "",
+    )
+
+
+def test_breakdown_applies_to_the_range(session: FakeClaude, capsys) -> None:
+    assert run(capsys, C, "--breakdown", "--after=3", "--until=5")[1] == (
+        '{"input": 10, "cache_read": 30, "cache_write": 20, "output": 40, "total": 100}\n'
+    )
+    assert run(capsys, C, "--mark")[0] == 0
+    assert run(capsys, C, "--breakdown", "--after-mark")[1] == (
+        '{"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "total": 0}\n'
+    )
+
+
+def test_breakdown_for_codex(codex_session: FakeCodex, capsys) -> None:
+    # Each usage_record(total) has 1 uncached input token, total - 2 cached
+    # input tokens, and 1 output token.
+    assert run(capsys, "--harness=codex", "--breakdown")[1] == (
+        '{"input": 3, "cache_read": 1104, "cache_write": 0, "output": 3, "total": 1110}\n'
+    )
+
+
+def test_breakdown_for_agy(agy_session: FakeAgy, capsys) -> None:
+    # Step usages are (input, output, cache write, cache read).
+    assert run(capsys, "--harness=agy", "--breakdown")[1] == (
+        '{"input": 111, "cache_read": 444, "cache_write": 333, "output": 222, "total": 1110}\n'
+    )

@@ -155,3 +155,10 @@ def test_a_session_record_that_is_not_valid_is_an_error(session: FakeClaude) -> 
     (session.sessions / "77.json").write_text("{broken")
     with pytest.raises(SessionError, match="Cannot read claude session record"):
         harness(session)
+
+
+def test_usage_has_the_four_categories(session: FakeClaude) -> None:
+    usage = harness(session).get_token_usages(after=5)[0]
+    # m3 is (input, cache write, cache read, output) = (100, 200, 300, 400).
+    assert (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens, usage.output_tokens) == (100, 300, 200, 400)
+    assert usage.tokens == 1000
