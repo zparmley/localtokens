@@ -21,7 +21,7 @@ refer to [BuildLog.md](../BuildLog.md).
 | Phase | Goal | Status |
 |---|---|---|
 | 1 | Core architecture and the `claude` harness, end to end | Implemented; manual check open |
-| 2 | The `codex` harness (completes User Story 1) | Not started |
+| 2 | The `codex` harness (completes User Story 1) | Implemented; manual check open |
 | 3 | The `agy` harness, if feasible (Q-001) | Not started |
 | 4 | Per-model features: `--model`, `list-models`, cost | Not started |
 
@@ -249,14 +249,62 @@ Implementation rules that the code adds to this document:
 
 ## Phase 2: The `codex` Harness
 
-- Resolve Q-002. Facts verified on 2026-12-10: session logs are
-  `~/.codex/sessions/{YYYY}/{MM}/{DD}/rollout-{timestamp}-{id}.jsonl`. The
-  first line has `"type": "session_meta"` with `payload.cwd`. Token data is in
-  `event_msg` lines with `payload.type == "token_count"`, which hold
-  `info.last_token_usage` and the cumulative `info.total_token_usage`. The
-  model is in `turn_context` lines (`payload.model`).
-- Find how to tell a running `codex` session from an ended one.
-- Exit criterion: all steps of User Story 1 work.
+### Status
+
+Implemented on 2026-12-10 (`2026-12-10.5` entry in `BuildLog.md`). `uv run
+pytest` passes. `CodexHarness` in `src/localtokens/harnesses/codex.py` follows
+the same protocol, range rules, and mark file as phase 1. Open: `zparmley`
+runs User Story 1 by hand.
+
+### `codex` Harness
+
+Facts verified on 2026-12-10 with `codex` 0.175.0 on macOS, on 11 thread logs.
+These formats are internal to `codex` and can change.
+
+- **Terms**: `codex` calls a conversation a thread. A session is a root thread
+  plus the threads that it started.
+- **Thread logs**:
+  `~/.codex/sessions/{YYYY}/{MM}/{DD}/rollout-{time}-{thread_id}.jsonl`. The
+  first line has `"type": "session_meta"`. Its `payload` has `id` (the thread
+  ID), `session_id`, and `cwd`. Every line has a `timestamp`.
+- **Running threads**: `~/.codex/thread-writer-locks/{thread_id}.lock` exists
+  while a thread is open, and the `codex` app server holds a `flock` lock on
+  the file, also while the session is idle. The file is removed when the
+  session ends.
+- **Usage records**: one line with `"type": "token_usage_record"` per API
+  response. `payload.usage.total_tokens` is `input_tokens + output_tokens`.
+  `cached_input_tokens` is a part of `input_tokens`, and
+  `reasoning_output_tokens` is a part of `output_tokens`. `payload.model` is
+  the model. In all 11 logs, the sum of `payload.usage.total_tokens` was equal
+  to the last cumulative `thread_token_usage.total_tokens`.
+- **Do not use `token_count` events for the sum**: `event_msg` lines with
+  `payload.type == "token_count"` can repeat (one log had 75 events for 74
+  responses).
+- **Child threads (subagents)**: a thread that the session started, for
+  example a guardian review, has its own log. Its `session_meta` has the
+  `session_id` of the session, a different `id`, and `parent_thread_id`.
+
+Session resolution (D-025):
+
+1. List `thread-writer-locks/*.lock` and keep the files on which another
+   process holds a `flock` lock. The file name gives the thread ID.
+2. Find the log of each thread with the glob `rollout-*-{thread_id}.jsonl` and
+   read its `session_meta`. A running thread with no log is an error, because
+   its directory is not known.
+3. Drop threads that have a `parent_thread_id`. Keep threads whose `cwd` is the
+   working directory after symlinks are resolved.
+4. Exactly one thread: that is the session. None, or more than one: error.
+
+Token count (D-026, D-027): `tokens` is `payload.usage.total_tokens` of each
+`token_usage_record`. The key is the line number in the log of the root
+thread. A usage in a child thread gets its key by timestamp, as in D-017.
+
+### Open Items
+
+- `$CODEX_HOME` is not read; `CodexHarness` always uses `~/.codex`.
+- What `codex resume` does to the log and the lock is not known.
+- To find child threads, `CodexHarness` reads the first line of every thread
+  log. This can become slow with many logs.
 
 ## Phase 3: The `agy` Harness
 

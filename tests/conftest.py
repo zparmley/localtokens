@@ -1,9 +1,10 @@
-"""Builders for synthetic Claude Code session data.
+"""Builders for synthetic Claude Code and Codex session data.
 
-Tests never read the real `~/.claude`. `FakeClaude` writes the same layout
-under a temporary home directory.
+Tests never read the real `~/.claude` or `~/.codex`. `FakeClaude` and
+`FakeCodex` write the same layouts under a temporary home directory.
 """
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -70,7 +71,7 @@ class FakeClaude:
 
 
 @pytest.fixture
-def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeClaude:
+def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """A fake home and working directory; the process runs inside them."""
     home = tmp_path / "home"
     cwd = tmp_path / "work"
@@ -78,7 +79,12 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeClaude:
     cwd.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(cwd)
-    return FakeClaude(home, cwd)
+    return home, cwd
+
+
+@pytest.fixture
+def fake(sandbox: tuple[Path, Path]) -> FakeClaude:
+    return FakeClaude(*sandbox)
 
 
 # A main log with 6 lines. Responses: m1 at line 3 (10 tokens, written on
@@ -98,3 +104,99 @@ def session(fake: FakeClaude) -> FakeClaude:
     fake.add_running_session()
     fake.write_log(MAIN_LOG)
     return fake
+
+
+THREAD = "01a00000-0000-7000-8000-000000000001"
+
+
+def meta(thread: str, cwd: Path, second: int = 0, session: str | None = None) -> dict:
+    """A `session_meta` line. `session` makes the thread a child of that session."""
+    payload = {"id": thread, "session_id": session or thread, "cwd": str(cwd)}
+    if session is not None:
+        payload["parent_thread_id"] = session
+    return {"type": "session_meta", "timestamp": ts(second), "payload": payload}
+
+
+def usage_record(second: int, total: int, model: str = "gpt-test") -> dict:
+    return {
+        "type": "token_usage_record",
+        "timestamp": ts(second),
+        "payload": {
+            "model": model,
+            "usage": {
+                "input_tokens": total - 1,
+                "cached_input_tokens": total - 2,
+                "output_tokens": 1,
+                "reasoning_output_tokens": 1,
+                "total_tokens": total,
+            },
+        },
+    }
+
+
+def event(second: int) -> dict:
+    return {"type": "event_msg", "timestamp": ts(second), "payload": {"type": "token_count"}}
+
+
+class FakeCodex:
+    def __init__(self, home: Path, cwd: Path) -> None:
+        self.home = home
+        self.cwd = cwd
+        self.locks = home / ".codex" / "thread-writer-locks"
+        self.day = home / ".codex" / "sessions" / "2026" / "12" / "10"
+        self.locks.mkdir(parents=True)
+        self.day.mkdir(parents=True)
+        (self.locks / ".coordination.lock").touch()
+        self._held: list[int] = []
+
+    def lock_path(self, thread: str = THREAD) -> Path:
+        return self.locks / f"{thread}.lock"
+
+    def add_running_thread(self, thread: str = THREAD) -> None:
+        """Create the lock file and hold a real `flock` lock on it."""
+        descriptor = os.open(self.lock_path(thread), os.O_CREAT | os.O_RDWR)
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self._held.append(descriptor)
+
+    def add_stale_lock(self, thread: str) -> None:
+        self.lock_path(thread).touch()
+
+    def log_path(self, thread: str = THREAD) -> Path:
+        return self.day / f"rollout-2026-12-10T10-00-00-{thread}.jsonl"
+
+    def write_log(self, records: list[dict], thread: str = THREAD) -> None:
+        self.log_path(thread).write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def append_log(self, records: list[dict], thread: str = THREAD) -> None:
+        with self.log_path(thread).open("a") as log:
+            log.writelines(json.dumps(r) + "\n" for r in records)
+
+    def close(self) -> None:
+        for descriptor in self._held:
+            os.close(descriptor)
+
+
+@pytest.fixture
+def fake_codex(sandbox: tuple[Path, Path]):
+    codex = FakeCodex(*sandbox)
+    yield codex
+    codex.close()
+
+
+def codex_main_log(cwd: Path) -> list[dict]:
+    """A main log with 6 lines. Usages: line 3 (10), line 5 (100), line 6 (1000)."""
+    return [
+        meta(THREAD, cwd, 1),
+        event(2),
+        usage_record(3, 10),
+        event(4),
+        usage_record(5, 100),
+        usage_record(6, 1000, model="gpt-other"),
+    ]
+
+
+@pytest.fixture
+def codex_session(fake_codex: FakeCodex) -> FakeCodex:
+    fake_codex.add_running_thread()
+    fake_codex.write_log(codex_main_log(fake_codex.cwd))
+    return fake_codex

@@ -10,10 +10,9 @@ change. `docs/roadmap.md` records what was verified and when.
   `~/.claude/projects/{encoded-cwd}/{session_id}/subagents/agent-{id}.jsonl`.
 """
 
-import bisect
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 
 from localtokens.errors import SessionError
 from localtokens.harnesses.base import in_range
+from localtokens.harnesses.jsonl import MainLogClock, read_lines, read_timestamp
 from localtokens.models import Key, TokenUsage
 
 
@@ -61,31 +61,6 @@ def pid_is_running(pid: int) -> bool:
     return True
 
 
-def _read_lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
-    """Yield `(line_number, record)` for each complete line of a JSONL log.
-
-    A last line with no newline is a line that the harness is still writing.
-    That line does not exist yet: it gets no line number.
-    """
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as error:
-        raise SessionError(f"Cannot read session log {path}: {error}") from error
-    lines = text.split("\n")[:-1]
-    for number, line in enumerate(lines, start=1):
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise SessionError(
-                f"Session log {path} line {number} is not valid JSON: {error}"
-            ) from error
-        if not isinstance(record, dict):
-            raise SessionError(
-                f"Session log {path} line {number} is not a JSON object."
-            )
-        yield number, record
-
-
 def _read_responses(path: Path) -> tuple[int, list[_Response], list[tuple[datetime, int]]]:
     """Read one log.
 
@@ -99,18 +74,10 @@ def _read_responses(path: Path) -> tuple[int, list[_Response], list[tuple[dateti
     count = 0
     by_id: dict[str, _Response] = {}
     timestamps: list[tuple[datetime, int]] = []
-    for number, record in _read_lines(path):
+    for number, record in read_lines(path):
         count = number
-        timestamp = None
-        raw_timestamp = record.get("timestamp")
-        if raw_timestamp is not None:
-            try:
-                timestamp = datetime.fromisoformat(raw_timestamp)
-            except (TypeError, ValueError) as error:
-                raise SessionError(
-                    f"Session log {path} line {number} has a timestamp that is "
-                    f"not valid: {raw_timestamp!r}"
-                ) from error
+        timestamp = read_timestamp(record, path, number)
+        if timestamp is not None:
             timestamps.append((timestamp, number))
         if record.get("type") != "assistant":
             continue
@@ -179,20 +146,12 @@ class ClaudeHarness:
 
         D-017: the key is the line number of the last main-log line whose
         timestamp is earlier than or equal to the timestamp of the response.
-        A response earlier than every main-log line gets key 0.
         """
         subagents_dir = self._log.with_suffix("") / "subagents"
         logs = sorted(subagents_dir.glob("agent-*.jsonl"))
         if not logs:
             return []
-        ordered = sorted(main_timestamps)
-        times = [timestamp for timestamp, _ in ordered]
-        last_line_until: list[int] = []
-        highest = 0
-        for _, line in ordered:
-            highest = max(highest, line)
-            last_line_until.append(highest)
-
+        clock = MainLogClock(main_timestamps)
         keyed: list[tuple[Key, _Response]] = []
         for log in logs:
             _, responses, _ = _read_responses(log)
@@ -203,8 +162,7 @@ class ClaudeHarness:
                         "usage but no timestamp, so localtokens cannot place "
                         "it in the session."
                     )
-                index = bisect.bisect_right(times, response.timestamp)
-                keyed.append((last_line_until[index - 1] if index else 0, response))
+                keyed.append((clock.key_for(response.timestamp), response))
         return keyed
 
     def _resolve_session_id(self) -> str:

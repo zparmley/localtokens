@@ -4,7 +4,7 @@ import pytest
 
 from localtokens.cli import main
 
-from conftest import SESSION, FakeClaude, assistant
+from conftest import SESSION, THREAD, FakeClaude, FakeCodex, assistant, usage_record
 
 OTHER = "22222222-aaaa-4bbb-8ccc-000000000002"
 C = "--harness=claude"
@@ -124,9 +124,9 @@ def test_usage_errors_exit_with_status_2(session: FakeClaude, capsys, argv: list
 
 
 def test_unknown_harness_lists_the_known_names(session: FakeClaude, capsys) -> None:
-    status, out, err = run(capsys, "--harness=codex")
+    status, out, err = run(capsys, "--harness=agy")
     assert (status, out) == (1, "")
-    assert "Unknown harness 'codex'. Known harnesses: claude." in err
+    assert "Unknown harness 'agy'. Known harnesses: claude, codex." in err
 
 
 def test_no_running_session_is_an_error(fake: FakeClaude, capsys) -> None:
@@ -139,3 +139,24 @@ def test_help_exits_with_status_0(capsys) -> None:
     status, out, _ = run(capsys, "--help")
     assert status == 0
     assert "--after-mark" in out
+
+
+def test_user_story_1_marks_two_harnesses_in_one_directory(
+    session: FakeClaude, codex_session: FakeCodex, capsys
+) -> None:
+    X = "--harness=codex"
+    assert run(capsys, C, "--mark") == (0, "", "")
+    assert run(capsys, X, "--mark") == (0, "", "")
+    marks = json.loads((session.cwd / ".localtokens-mark").read_text())
+    assert marks == {
+        "claude": {"session": SESSION, "key": 6},
+        "codex": {"session": THREAD, "key": 6},
+    }
+
+    session.append_log([assistant("m4", 7, (1, 1, 1, 1))])
+    codex_session.append_log([usage_record(20, 70)])
+    assert run(capsys, C, "--after-mark") == (0, "4\n", "")
+    assert run(capsys, X, "--after-mark") == (0, "70\n", "")
+    assert run(capsys, X, "--until-mark") == (0, "1110\n", "")
+    assert run(capsys, X) == (0, "1180\n", "")
+    assert run(capsys, X, "--now") == (0, "7\n", "")

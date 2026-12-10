@@ -10,36 +10,32 @@ interpret this file.
 
 ### Baseline
 
-Phase 1 is implemented: `localtokens --harness=claude` counts tokens, with
-`--after`, `--until`, `--now`, `--mark`, `--after-mark`, and `--until-mark`.
-`uv run pytest` passes (46 tests). The count for subagent logs is tested only
-with synthetic data.
+Phases 1 and 2 are implemented: `localtokens --harness=claude` and
+`localtokens --harness=codex` count tokens, with `--after`, `--until`, `--now`,
+`--mark`, `--after-mark`, and `--until-mark`. `uv run pytest` passes (61
+tests). Phases 1 and 2 are committed on `main`; `zparmley` wants commits
+directly on `main`, without branches, for now.
 
 ### Living Docs
 
 - [README.md](README.md) — Project description, usage, and development
   commands.
-- [docs/roadmap.md](docs/roadmap.md) — Roadmap; the phase 1 specification, its
-  status, and verified log format facts.
+- [docs/roadmap.md](docs/roadmap.md) — Roadmap; the phase 1 and phase 2
+  specifications, their status, and verified log format facts.
 
 ### Active Open Questions
 
 - **Q-001**: Can `localtokens` count tokens for `agy` at all? `zparmley` expects
   yes, but this is not verified.
-- **Q-002**: How does `localtokens` find the `codex` session for the current
-  directory? `codex` stores session logs by date
-  (`~/.codex/sessions/2026/12/10/`), not by directory. The rule "run
-  `localtokens` in the directory where `codex` runs and it finds that session"
-  must hold. For `claude`, `~/.claude/projects/.../{session_key}.jsonl` seems to
-  contain what is needed.
 
 ### Next Steps
 
-- `zparmley`: run the `claude` steps of User Story 1 from a separate terminal
-  tab, and check the count for a session that used subagents (phase 1 task 7
-  in `docs/roadmap.md`).
-- Start phase 2 (the `codex` harness): resolve Q-002 first, and find how to
-  tell a running `codex` session from an ended one.
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, and
+  check the count for a `claude` session that used subagents.
+- Decide whether to commit the phase 2 work (not committed).
+- Phase 3 (the `agy` harness): resolve Q-001. A `codex` session in this
+  directory researched where `agy` keeps token counts and prices on
+  2026-12-10; ask `zparmley` for the result before a new investigation.
 
 ## 2026-12-10.0 Initial session
 
@@ -518,3 +514,105 @@ them.
   Added the tests. Removed `tests/test_smoke.py`.
 - `.gitignore` — Added `.localtokens-mark`.
 - `README.md`, `docs/roadmap.md` — Added usage and the phase 1 status.
+
+## 2026-12-10.5 Implement phase 2: the `codex` harness
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: harness, tests, docs
+
+### Summary
+
+Committed phase 1, then implemented the `codex` harness. Found how `codex`
+marks a running thread and where it records the token usage of each response.
+The `codex` total for a real session was equal to the cumulative total that
+`codex` itself records.
+
+### Outcomes
+
+- Committed the phase 1 work on the new branch `phase-1-claude-harness`.
+- `localtokens --harness=codex` prints the token count of the one `codex`
+  session that runs in the working directory, child threads included. All
+  range and mark flags work for `codex`.
+- Moved the JSONL reader and the timestamp-to-key rule to
+  `src/localtokens/harnesses/jsonl.py`, shared by both harnesses.
+- Verification: `uv run pytest` passes (61 passed), with a test for User
+  Story 1 on synthetic data. Against the real `codex` session in this
+  directory, the CLI total at key 133 (491674) was equal to the cumulative
+  `total_token_usage.total_tokens` of `codex` at that line. `--mark` then
+  `--after-mark` ran for both harnesses in this directory with one mark file.
+- Not verified on real data: child threads of a running `codex` session, and
+  `codex resume`.
+- The phase 2 files are not committed.
+
+### Decisions
+
+D-025 through D-028 are by the agent. `zparmley` has not reviewed them.
+
+- **D-025**: A `codex` thread is running if another process holds a `flock`
+  lock on `~/.codex/thread-writer-locks/{thread_id}.lock`. The session for a
+  directory is the one running thread that has no `parent_thread_id` and whose
+  `session_meta` `cwd` is the working directory. `localtokens` tests the lock
+  with a non-blocking shared `flock` and releases it at once — The lock shows
+  the live state without a process ID, and a lock file that a crash left
+  behind does not count. (Rejected: the newest log for the directory, which
+  is a fallback; lock file existence only; Resolves Q-002)
+- **D-026**: For `codex`, `tokens` is `payload.usage.total_tokens` of each
+  `token_usage_record` line — `total_tokens` is input plus output, and the
+  cached and reasoning fields are parts of those, so a sum of all fields
+  counts tokens twice. This is the `codex` form of D-013. (Rejected: the
+  `token_count` events, which can repeat)
+- **D-027**: Tokens of `codex` child threads (same `session_id`, other `id`)
+  count, and each usage gets a main-log key by timestamp — Applies D-013 and
+  D-017 to `codex`.
+- **D-028**: A running `codex` thread that has no log yet is an error for
+  every directory — Without the log, `localtokens` cannot tell which directory
+  the thread runs in, so "exactly one session here" cannot be established.
+- **D-029**: By `zparmley`: commit phase 1 before phase 2 starts. The agent
+  made the branch `phase-1-claude-harness` and did not commit on `main`.
+
+### Findings
+
+Verified on 2026-12-10 with `codex` 0.175.0 on macOS. `docs/roadmap.md` has the
+full list of format facts.
+
+- The `codex` terminal program is a client. The process
+  `codex app-server` writes the thread logs and holds the thread locks, so the
+  working directory of a process does not identify a session.
+- The thread lock stays held while the session is idle (checked after a
+  `task_complete` event), and no lock file exists for ended threads (1 lock
+  file for 11 logs).
+- `~/.codex/thread-writer-locks/.coordination.lock` is not a thread lock.
+  `Path.glob("*.lock")` matches it; `CodexHarness` skips names that start
+  with `.`.
+- `flock` locks conflict between two open file descriptions in one process.
+  `FakeCodex.add_running_thread()` in `tests/conftest.py` uses this to hold a
+  real lock in tests.
+- In all 11 logs, the sum of `token_usage_record` `usage.total_tokens` was
+  equal to the last `thread_token_usage.total_tokens`. `CodexHarness` does not
+  check this at run time.
+- `CodexHarness` does not read `$CODEX_HOME`, and `ClaudeHarness` does not
+  read `$CLAUDE_CONFIG_DIR`. Both use the default directory under the home
+  directory.
+
+### Next Steps
+
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, and
+  check the count for a `claude` session that used subagents.
+- Decide whether to commit the phase 2 work (not committed).
+- Phase 3 (the `agy` harness): resolve Q-001. A `codex` session in this
+  directory researched where `agy` keeps token counts and prices on
+  2026-12-10; ask `zparmley` for the result before a new investigation.
+
+### Changelog
+
+- `src/localtokens/harnesses/codex.py` — Added `CodexHarness` and
+  `lock_is_held()`.
+- `src/localtokens/harnesses/jsonl.py` — Added `read_lines()`,
+  `read_timestamp()`, and `MainLogClock`, moved from `claude.py`.
+- `src/localtokens/harnesses/claude.py` — Now uses `jsonl.py`.
+- `src/localtokens/harnesses/__init__.py` — Registered `codex`.
+- `tests/conftest.py` — Added `FakeCodex` and the `sandbox` fixture.
+- `tests/test_codex_harness.py`, `tests/test_cli.py` — Added the `codex` tests
+  and the User Story 1 test.
+- `README.md`, `docs/roadmap.md` — Added `codex` usage and the phase 2
+  specification.
