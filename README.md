@@ -22,6 +22,7 @@ localtokens --harness=claude --until=120    # tokens up to and including key 120
 localtokens --harness=claude --mark         # record the current key
 localtokens --harness=claude --after-mark   # tokens used since --mark
 localtokens --harness=claude --until-mark   # tokens used up to --mark
+localtokens --harness=claude --clear-mark   # remove the recorded mark
 localtokens --harness=codex                 # the same commands work for codex
 ```
 
@@ -31,7 +32,8 @@ localtokens --harness=codex                 # the same commands work for codex
   reasoning tokens are already part of those).
 - `--mark` writes `.localtokens-mark` in the current directory, with one mark
   per harness. A mark is valid only for the session that was running when
-  `--mark` ran.
+  `--mark` ran. `--clear-mark` removes the mark of one harness and does not
+  need a running session.
 - On success, stdout holds only the number. Errors go to stderr. Exit status:
   `0` success, `1` error, `2` usage error.
 

@@ -12,8 +12,8 @@ interpret this file.
 
 Phases 1 and 2 are implemented: `localtokens --harness=claude` and
 `localtokens --harness=codex` count tokens, with `--after`, `--until`, `--now`,
-`--mark`, `--after-mark`, and `--until-mark`. `uv run pytest` passes (61
-tests). Phases 1 and 2 are committed on `main`; `zparmley` wants commits
+`--mark`, `--clear-mark`, `--after-mark`, and `--until-mark`. `uv run pytest`
+passes (70 tests). All work is committed on `main`. `zparmley` wants commits
 directly on `main`, without branches, for now.
 
 ### Living Docs
@@ -32,7 +32,7 @@ directly on `main`, without branches, for now.
 
 - `zparmley`: run User Story 1 by hand from a separate terminal tab, and
   check the count for a `claude` session that used subagents.
-- Decide whether to commit the phase 2 work (not committed).
+- Commit the `--clear-mark` work when `zparmley` asks.
 - Phase 3 (the `agy` harness): resolve Q-001. A `codex` session in this
   directory researched where `agy` keeps token counts and prices on
   2026-12-10; ask `zparmley` for the result before a new investigation.
@@ -616,3 +616,68 @@ full list of format facts.
   and the User Story 1 test.
 - `README.md`, `docs/roadmap.md` — Added `codex` usage and the phase 2
   specification.
+
+## 2026-12-10.6 Add `--clear-mark`
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli, marks
+
+### Summary
+
+Committed phase 2 and merged the branch into `main`. Added
+`localtokens --clear-mark --harness=NAME`, which removes the mark of one
+harness from `.localtokens-mark`.
+
+### Outcomes
+
+- Phases 1 and 2 are on `main`. The branch `phase-1-claude-harness` is
+  deleted.
+- `--clear-mark` removes the mark of the selected harness and keeps the marks
+  of other harnesses.
+- Verification: `uv run pytest` passes (70 passed). `--mark` then
+  `--clear-mark` ran for `claude` and `codex` in this directory.
+- The `--clear-mark` files are not committed.
+
+### Decisions
+
+- **D-030**: By `zparmley`: add `localtokens --clear-mark --harness=NAME` to
+  clear a mark.
+- **D-031**: By `zparmley`: commit directly on `main`, without branches, for
+  now. (Supersedes the branch part of D-029)
+- **D-032**: By the agent, not reviewed: `--clear-mark` does not resolve a
+  session, and checks only that the harness name is known — A user clears a
+  mark most often after the session ended. (Rejected: require a running
+  session)
+- **D-033**: By the agent, not reviewed: `--clear-mark` fails if there is no
+  mark file or no mark for the harness, and removes the mark file when no
+  mark remains — Follows D-004: there is nothing to clear, so the request
+  cannot be done. A mark file with no marks has no use. (Rejected: succeed
+  silently; keep an empty `{}` file)
+- **D-034**: By the agent, not reviewed: `--clear-mark` cannot be combined
+  with `--now`, `--mark`, or a range flag (usage error, exit status `2`).
+
+### Findings
+
+- A `cyclopts` parameter can have a Python name that differs from its flag:
+  `Parameter(name="--clear-mark")` on the `clear_mark_` argument of `count()`
+  in `src/localtokens/cli.py`. The argument name avoids a clash with the
+  imported `clear_mark()` function.
+
+### Next Steps
+
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, and
+  check the count for a `claude` session that used subagents.
+- Commit the `--clear-mark` work when `zparmley` asks.
+- Phase 3 (the `agy` harness): resolve Q-001. A `codex` session in this
+  directory researched where `agy` keeps token counts and prices on
+  2026-12-10; ask `zparmley` for the result before a new investigation.
+
+### Changelog
+
+- `src/localtokens/marks.py` — Added `clear_mark()`; moved the atomic write to
+  `_write()`.
+- `src/localtokens/cli.py` — Added `--clear-mark` and one check for the three
+  action flags.
+- `src/localtokens/harnesses/__init__.py` — Added `require_known_harness()`.
+- `tests/test_cli.py` — Added the `--clear-mark` tests.
+- `README.md`, `docs/roadmap.md` — Documented `--clear-mark`.

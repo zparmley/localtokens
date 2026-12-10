@@ -28,12 +28,7 @@ def _read(path: Path) -> MarkFile | None:
         raise MarkError(f"Mark file {path} is not valid: {error}") from error
 
 
-def write_mark(cwd: Path, harness: str, session: str, key: Key) -> None:
-    """Write or replace the mark of `harness`. Marks of other harnesses stay."""
-    path = cwd / MARK_FILE_NAME
-    existing = _read(path)
-    marks = dict(existing.root) if existing is not None else {}
-    marks[harness] = MarkEntry(session=session, key=key)
+def _write(path: Path, marks: dict[str, MarkEntry]) -> None:
     temporary = path.with_name(f"{MARK_FILE_NAME}.{os.getpid()}.tmp")
     try:
         temporary.write_text(
@@ -43,6 +38,40 @@ def write_mark(cwd: Path, harness: str, session: str, key: Key) -> None:
     except OSError as error:
         temporary.unlink(missing_ok=True)
         raise MarkError(f"Cannot write mark file {path}: {error}") from error
+
+
+def write_mark(cwd: Path, harness: str, session: str, key: Key) -> None:
+    """Write or replace the mark of `harness`. Marks of other harnesses stay."""
+    path = cwd / MARK_FILE_NAME
+    existing = _read(path)
+    marks = dict(existing.root) if existing is not None else {}
+    marks[harness] = MarkEntry(session=session, key=key)
+    _write(path, marks)
+
+
+def clear_mark(cwd: Path, harness: str) -> None:
+    """Remove the mark of `harness`. Marks of other harnesses stay.
+
+    When no mark remains, the mark file is removed. A missing mark is an
+    error: there is nothing to clear.
+    """
+    path = cwd / MARK_FILE_NAME
+    existing = _read(path)
+    if existing is None:
+        raise MarkError(f"No mark file {path}: there is no {harness} mark to clear.")
+    marks = dict(existing.root)
+    if harness not in marks:
+        raise MarkError(
+            f"Mark file {path} has no mark for harness {harness!r} to clear."
+        )
+    del marks[harness]
+    if marks:
+        _write(path, marks)
+        return
+    try:
+        path.unlink()
+    except OSError as error:
+        raise MarkError(f"Cannot remove mark file {path}: {error}") from error
 
 
 def read_mark(cwd: Path, harness: str, session: str) -> Key:

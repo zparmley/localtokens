@@ -105,6 +105,10 @@ def test_range_errors(session: FakeClaude, capsys, argv: list[str], message: str
     [
         [],
         [C, "--now", "--mark"],
+        [C, "--clear-mark", "--mark"],
+        [C, "--clear-mark", "--now"],
+        [C, "--clear-mark", "--after=1"],
+        [C, "--clear-mark", "--until-mark"],
         [C, "--now", "--after=1"],
         [C, "--mark", "--until=1"],
         [C, "--mark", "--after-mark"],
@@ -160,3 +164,48 @@ def test_user_story_1_marks_two_harnesses_in_one_directory(
     assert run(capsys, X, "--until-mark") == (0, "1110\n", "")
     assert run(capsys, X) == (0, "1180\n", "")
     assert run(capsys, X, "--now") == (0, "7\n", "")
+
+
+MARKS = {"claude": {"session": SESSION, "key": 6}, "codex": {"session": THREAD, "key": 6}}
+
+
+def test_clear_mark_removes_only_the_mark_of_the_harness(session: FakeClaude, capsys) -> None:
+    path = session.cwd / ".localtokens-mark"
+    path.write_text(json.dumps(MARKS))
+    assert run(capsys, C, "--clear-mark") == (0, "", "")
+    assert json.loads(path.read_text()) == {"codex": MARKS["codex"]}
+    status, _, err = run(capsys, C, "--after-mark")
+    assert status == 1 and "no mark for harness 'claude'" in err
+
+
+def test_clear_mark_removes_the_file_when_no_mark_remains(session: FakeClaude, capsys) -> None:
+    assert run(capsys, C, "--mark") == (0, "", "")
+    assert run(capsys, C, "--clear-mark") == (0, "", "")
+    assert not (session.cwd / ".localtokens-mark").exists()
+    assert list(session.cwd.iterdir()) == []
+
+
+def test_clear_mark_does_not_need_a_running_session(sandbox, capsys) -> None:
+    _, cwd = sandbox
+    (cwd / ".localtokens-mark").write_text(json.dumps(MARKS))
+    assert run(capsys, "--harness=codex", "--clear-mark") == (0, "", "")
+    assert json.loads((cwd / ".localtokens-mark").read_text()) == {"claude": MARKS["claude"]}
+
+
+def test_clear_mark_without_a_mark_is_an_error(sandbox, capsys) -> None:
+    _, cwd = sandbox
+    status, out, err = run(capsys, C, "--clear-mark")
+    assert (status, out) == (1, "") and "No mark file" in err
+
+    (cwd / ".localtokens-mark").write_text(json.dumps({"codex": MARKS["codex"]}))
+    status, out, err = run(capsys, C, "--clear-mark")
+    assert (status, out) == (1, "") and "no mark for harness 'claude' to clear" in err
+    assert json.loads((cwd / ".localtokens-mark").read_text()) == {"codex": MARKS["codex"]}
+
+
+def test_clear_mark_with_an_unknown_harness_is_an_error(sandbox, capsys) -> None:
+    _, cwd = sandbox
+    (cwd / ".localtokens-mark").write_text(json.dumps({"agy": {"session": "x", "key": 1}}))
+    status, out, err = run(capsys, "--harness=agy", "--clear-mark")
+    assert (status, out) == (1, "") and "Unknown harness 'agy'" in err
+    assert (cwd / ".localtokens-mark").exists()

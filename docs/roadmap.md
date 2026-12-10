@@ -193,6 +193,10 @@ is the value that `localtokens --now --harness=NAME` prints.
 - `--after-mark` and `--until-mark` fail if the file is missing, if the file
   has no entry for the harness, or if the `session` of the entry is not the
   resolved session.
+- `--clear-mark` removes only the entry for the selected harness (D-030). It
+  does not resolve a session, so it also works after the session ended. It
+  fails if the file is missing or has no entry for the harness. When no entry
+  remains, `--clear-mark` removes the file.
 
 ### CLI
 
@@ -202,12 +206,13 @@ is the value that `localtokens --now --harness=NAME` prints.
 - `localtokens --harness NAME [--after N | --after-mark] [--until N | --until-mark]`
 - `localtokens --harness NAME --now`
 - `localtokens --harness NAME --mark`
+- `localtokens --harness NAME --clear-mark`
 - `--harness` is required (D-012).
-- `--now` and `--mark` cannot be combined with each other or with any range
-  flag.
+- `--now`, `--mark`, and `--clear-mark` cannot be combined with each other or
+  with any range flag.
 - `--after` cannot be combined with `--after-mark`. `--until` cannot be
   combined with `--until-mark`.
-- `--mark` prints nothing to stdout on success.
+- `--mark` and `--clear-mark` print nothing to stdout on success.
 - Exit status: `0` success, `1` a `LocalTokensError` (message on stderr), `2`
   a usage error.
 

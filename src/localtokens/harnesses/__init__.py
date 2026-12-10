@@ -14,13 +14,16 @@ HARNESSES: dict[str, Callable[[Path], Harness]] = {
 }
 
 
-def get_harness(name: str, cwd: Path) -> Harness:
-    """Construct the harness `name` for the working directory `cwd`."""
-    try:
-        factory = HARNESSES[name]
-    except KeyError:
+def require_known_harness(name: str) -> None:
+    """Raise `UnknownHarnessError` unless `name` is a registered harness."""
+    if name not in HARNESSES:
         known = ", ".join(sorted(HARNESSES))
         raise UnknownHarnessError(
             f"Unknown harness {name!r}. Known harnesses: {known}."
-        ) from None
-    return factory(cwd)
+        )
+
+
+def get_harness(name: str, cwd: Path) -> Harness:
+    """Construct the harness `name` for the working directory `cwd`."""
+    require_known_harness(name)
+    return HARNESSES[name](cwd)

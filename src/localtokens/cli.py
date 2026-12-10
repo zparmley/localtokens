@@ -9,9 +9,9 @@ from cyclopts import App, Parameter
 from cyclopts.exceptions import CycloptsError
 
 from localtokens.errors import LocalTokensError
-from localtokens.harnesses import get_harness
+from localtokens.harnesses import get_harness, require_known_harness
 from localtokens.harnesses.base import validate_range
-from localtokens.marks import read_mark, write_mark
+from localtokens.marks import clear_mark, read_mark, write_mark
 
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -40,6 +40,7 @@ def count(
     until_mark: Flag = False,
     now: Flag = False,
     mark: Flag = False,
+    clear_mark_: Annotated[bool, Parameter(name="--clear-mark", negative="")] = False,
 ) -> None:
     """Print the number of tokens the session has used.
 
@@ -59,6 +60,9 @@ def count(
         Print the current key of the session, and count nothing.
     mark
         Record the current key in .localtokens-mark, and count nothing.
+    clear_mark_
+        Remove the mark of the harness from .localtokens-mark. This does not
+        need a running session.
     """
     range_flags = {
         "--after": after is not None,
@@ -67,13 +71,15 @@ def count(
         "--until-mark": until_mark,
     }
     used_range_flags = [flag for flag, used in range_flags.items() if used]
-    if now and mark:
-        raise UsageError("--now cannot be combined with --mark.")
-    for flag, used in (("--now", now), ("--mark", mark)):
-        if used and used_range_flags:
-            raise UsageError(
-                f"{flag} cannot be combined with {', '.join(used_range_flags)}."
-            )
+    actions = {"--now": now, "--mark": mark, "--clear-mark": clear_mark_}
+    used_actions = [flag for flag, used in actions.items() if used]
+    if len(used_actions) > 1:
+        raise UsageError(f"{' and '.join(used_actions)} cannot be combined.")
+    if used_actions and used_range_flags:
+        raise UsageError(
+            f"{used_actions[0]} cannot be combined with "
+            f"{', '.join(used_range_flags)}."
+        )
     if after is not None and after_mark:
         raise UsageError("--after cannot be combined with --after-mark.")
     if until is not None and until_mark:
@@ -84,6 +90,10 @@ def count(
         )
 
     cwd = Path.cwd()
+    if clear_mark_:
+        require_known_harness(harness)
+        clear_mark(cwd, harness)
+        return
     session = get_harness(harness, cwd)
 
     if now:
