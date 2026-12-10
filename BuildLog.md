@@ -1,0 +1,520 @@
+# localtokens Build Log
+
+This is the build log for localtokens.
+
+**Stop!** Before contributing to this file, **read and understand**
+`BuildLogGuidelines.md`. Reading `BuildLogGuidelines.md` also explains how to
+interpret this file.
+
+## Current State
+
+### Baseline
+
+Phase 1 is implemented: `localtokens --harness=claude` counts tokens, with
+`--after`, `--until`, `--now`, `--mark`, `--after-mark`, and `--until-mark`.
+`uv run pytest` passes (46 tests). The count for subagent logs is tested only
+with synthetic data.
+
+### Living Docs
+
+- [README.md](README.md) — Project description, usage, and development
+  commands.
+- [docs/roadmap.md](docs/roadmap.md) — Roadmap; the phase 1 specification, its
+  status, and verified log format facts.
+
+### Active Open Questions
+
+- **Q-001**: Can `localtokens` count tokens for `agy` at all? `zparmley` expects
+  yes, but this is not verified.
+- **Q-002**: How does `localtokens` find the `codex` session for the current
+  directory? `codex` stores session logs by date
+  (`~/.codex/sessions/2026/12/10/`), not by directory. The rule "run
+  `localtokens` in the directory where `codex` runs and it finds that session"
+  must hold. For `claude`, `~/.claude/projects/.../{session_key}.jsonl` seems to
+  contain what is needed.
+
+### Next Steps
+
+- `zparmley`: run the `claude` steps of User Story 1 from a separate terminal
+  tab, and check the count for a session that used subagents (phase 1 task 7
+  in `docs/roadmap.md`).
+- Start phase 2 (the `codex` harness): resolve Q-002 first, and find how to
+  tell a running `codex` session from an ended one.
+
+## 2026-12-10.0 Initial session
+
+Author: zparmley
+Areas: cli, harness, docs
+
+### Summary
+
+Added a build log (`BuildLogGuidelines.md` and `BuildLog.md`) to the existing
+localtokens project to track development across sessions. A CLI to determine how
+many tokens a `claude`, `codex`, or `agy` session has used, with options to
+count only the tokens used before or after specific points.
+
+### Outcomes
+
+- Created the build log (`BuildLog.md`) and added the build log guidelines
+  (`BuildLogGuidelines.md`).
+- Documented the initial localtokens concept.
+- Verification: Fresh `uv init --package` scaffold:
+  `src/localtokens/__init__.py` has a `main()` that prints a greeting, exposed
+  as the `localtokens` script. No tests and no dependencies exist. `README.md`
+  is empty.
+
+### Decisions
+
+- **D-001**: Use Python 3.12 or later — Established by the existing scaffold
+  (`pyproject.toml`, `.python-version`).
+- **D-002**: Use `uv` for packaging, with the `uv_build` build backend and a
+  `src/` layout that exposes the `localtokens` console script — Established by
+  the existing scaffold.
+- **D-003**: Use Pydantic models for data structures — Chosen by `zparmley`
+  before the first work session; rationale not recorded.
+- **D-004**: Explicit, not implicit: `localtokens` does exactly what the user
+  says, and fails if it cannot or if the request is ambiguous. Do not add
+  fallback behaviors — Project-wide principle set by `zparmley`.
+- **D-005**: Use a pluggable harness architecture: one `Harness` implementation
+  holds all harness-specific knowledge and is selected by name with `--harness`
+  — Prepares for per-model filters and commands such as `list-models`.
+- **D-006**: The default command prints only the number of tokens; other
+  behavior goes in subcommands — Keeps the common case short.
+
+### Open Questions
+
+- **Q-001**: Can `localtokens` count tokens for `agy` at all? `zparmley` expects
+  yes, but this is not verified.
+- **Q-002**: How does `localtokens` find the `codex` session for the current
+  directory? `codex` stores session logs by date
+  (`~/.codex/sessions/2026/12/10/`), not by directory. The rule "run
+  `localtokens` in the directory where `codex` runs and it finds that session"
+  must hold. For `claude`, `~/.claude/projects/.../{session_key}.jsonl` seems to
+  contain what is needed.
+- **Q-003**: What happens when two `claude` sessions exist for the same path?
+  `zparmley` leans towards an error, if `localtokens` can detect the condition
+  correctly.
+
+### Next Steps
+
+- Complete the project scaffold.
+- Make `BuildLog.md` correct and active, with the details future sessions need.
+- Write the living doc `docs/roadmap.md` with a detailed roadmap for phase 1.
+
+### Changelog
+
+- `BuildLogGuidelines.md` — Added the build log format, language, and workflow
+  guidelines.
+- `BuildLog.md` — Created the localtokens build log and recorded the initial
+  session.
+
+### Additional Details
+
+#### Initial Concept
+
+`localtokens` runs in the same directory where the user runs a coding agent
+harness (`claude`, `codex`, or `agy`). `localtokens` finds the session of that
+harness for the directory and prints the number of tokens the session used.
+
+- `--before` and `--after` bound the count to a range of the session log, by
+  line number.
+- `localtokens --mark` writes a small `.localtokens-mark` file that records the
+  line where the session log currently ends.
+- `localtokens --after-mark` counts only the tokens used after the line in
+  `.localtokens-mark`.
+- `--harness` selects the harness (`claude`, `codex`, `agy`).
+- The default command prints only the number of tokens. Subcommands such as
+  `localtokens other-command` can exist.
+
+Design principle: explicit, not implicit. `localtokens` does exactly what the
+user says. If `localtokens` cannot do that, or the request is ambiguous,
+`localtokens` fails. Fallback behaviors are not the pattern in this project.
+
+#### Harness Architecture Sketch
+
+The architecture is pluggable. One harness implementation holds all
+harness-specific knowledge. The sketch below is from `zparmley`. The sketch
+shows intent and is not a fixed specification. The sketch is more than phase 1
+needs, but prepares for later commands such as `localtokens --since-mark
+--harness=codex --model=gpt-6.1-terra` and `localtokens list-models --since-mark
+--harness=codex`.
+
+```python
+class Harness(Protocol):
+    name: str  # claude | codex | agy | ...; the value of --harness on the CLI
+
+    def get_now(self) -> int | str:
+        """Return the key for 'now', e.g. the line number for claude sessions."""
+
+    def get_token_usages(
+        self, before: int | str | None = None, after: int | str | None = None
+    ) -> list[TokenUsage]:
+        """Return each token spend, optionally between before and after.
+
+        before and after can be the output of get_now(). The int | str type
+        needs a better definition.
+        """
+
+
+@dataclasses.dataclass
+class TokenUsage:
+    harness: str
+    tokens: int  # number of tokens used
+    cost: float | None  # cost of the token use, if available
+    model: str | None  # the model associated with the usage, if needed
+```
+
+#### User Story 1
+
+The exploratory user story below illustrates the intended utility of localtokens
+as envisioned during this first session. Do not treat this user story as a fixed
+specification.
+
+1. A user opens terminal tabs in the same directory.
+2. In tab 1, the user runs `claude` and interacts with it a little.
+3. In tab 2, the user runs `codex` and interacts with it a little.
+4. In tab 3, the user runs `localtokens --mark --harness=claude`.
+5. In tab 3, the user runs `localtokens --mark --harness=codex`.
+6. The user does some work in the `claude` and `codex` tabs.
+7. In tab 3, the user runs `localtokens --since-mark --harness=claude`.
+8. `localtokens` prints the tokens that the local `claude` session used since
+   `--mark` was run for the `claude` harness.
+
+## 2026-12-10.1 Scaffold the project and write the phase 1 roadmap
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: docs, harness, cli
+
+### Summary
+
+Installed the build log, completed the project scaffold, and wrote
+`docs/roadmap.md` with a detailed plan for phase 1. Inspected the local session
+data of `claude`, `codex`, and `agy` to ground the roadmap. No token counting
+code exists yet.
+
+### Outcomes
+
+- Installed `BuildLogGuidelines.md` and `BuildLog.md` with `buildlog init`, and
+  added `CLAUDE.md` to point agents at the build log.
+- Completed the scaffold: `pydantic` dependency, `pytest` dev dependency, one
+  smoke test, project description in `pyproject.toml`, and `README.md` content.
+- Wrote `docs/roadmap.md`: four phases, with phase 1 (core architecture and the
+  `claude` harness) specified in detail.
+- Verification: `uv run pytest` passes (1 passed). `uv run localtokens` prints
+  the scaffold greeting.
+- The new and changed files are not committed.
+
+### Decisions
+
+- **D-007**: Phase 1 covers the core architecture and the `claude` harness
+  only. `codex` is phase 2, `agy` is phase 3, per-model features are phase 4 —
+  The `claude` log format is verified to hold the necessary data, and Q-001
+  and Q-002 then do not block phase 1. Made by the agent; `zparmley` has not
+  reviewed this decision. (Rejected: `claude` and `codex` together in phase 1,
+  which completes User Story 1 sooner but depends on Q-002)
+- **D-008**: Use `pytest` for tests, with synthetic session logs as fixtures —
+  Tests must not read the real `~/.claude` directory.
+- **D-009**: `TokenUsage` is a Pydantic model, not a dataclass as in the
+  sketch in the initial entry — Follows D-003.
+
+### Findings
+
+Verified on 2026-12-10 on macOS. All formats are internal to the harnesses and
+can change.
+
+- `claude` session logs are in
+  `~/.claude/projects/{encoded-cwd}/{session_id}.jsonl`. `{encoded-cwd}` is
+  the absolute path with `/` replaced by `-`. The directory keeps one file per
+  session, including ended sessions. Therefore "more than one session log for
+  the path" is the normal condition and is not the same as Q-003.
+- `~/.claude/sessions/{pid}.json` records each running `claude` process, with
+  `pid`, `sessionId`, and `cwd`. These records make it possible to detect two
+  running sessions in one directory (Q-003).
+- In the `claude` log, lines with `"type": "assistant"` hold `message.usage`,
+  `message.model`, and `message.id`. One API response appears on more than one
+  line with the same `message.id` and the same usage (22 lines for 11
+  responses in the inspected log). A sum over all lines counts tokens twice.
+- `codex` session logs are
+  `~/.codex/sessions/{YYYY}/{MM}/{DD}/rollout-{timestamp}-{id}.jsonl`. The
+  `session_meta` line holds `payload.cwd`, so a search by directory is
+  possible (Q-002). `event_msg` lines with `payload.type == "token_count"`
+  hold `info.last_token_usage` and the cumulative `info.total_token_usage`.
+  `turn_context` lines hold `payload.model`.
+- `agy` (version 1.5.26) keeps data in `~/.gemini/antigravity-cli/`, with one
+  SQLite file per conversation in `conversations/{id}.db`.
+  `~/.gemini/projects.json` maps directories to project names. The contents of
+  the SQLite files were not inspected (Q-001).
+- The initial concept and User Story 1 use different names for the same flag
+  (`--after-mark` and `--since-mark`). See Q-004.
+
+### Open Questions
+
+- **Q-004**: Is the mark-relative flag named `--after-mark` or `--since-mark`?
+  The initial concept uses `--after-mark`. User Story 1 and the later examples
+  use `--since-mark`. `docs/roadmap.md` uses `--since-mark` until this is
+  decided.
+- **Q-005**: What is the format of `.localtokens-mark`? User Story 1 marks
+  `claude` and `codex` in the same directory, so one line number is not
+  enough. Proposal in `docs/roadmap.md`: one JSON file with an entry per
+  harness that holds `session_id` and `position`.
+- **Q-006**: Is `--harness` required? The initial concept says `localtokens`
+  finds the session automatically. D-004 points towards a required flag.
+  Proposal: required.
+- **Q-007**: Which token fields does the printed number include? The `claude`
+  log has `input_tokens`, `cache_creation_input_tokens`,
+  `cache_read_input_tokens`, and `output_tokens`. Cache reads are much larger
+  than the other fields. Proposal: the sum of all four. Related: do tokens of
+  subagents (`{session_id}/subagents/` logs) count?
+- **Q-008**: Which CLI library does `localtokens` use (`argparse`, `typer`,
+  `click`)? The default command with flags and later subcommands must both
+  work.
+- **Q-009**: What does `localtokens` do when the directory has `claude` session
+  logs but no running `claude` session? Proposal: error, with a later
+  `--session ID` flag to select a log explicitly.
+
+### Next Steps
+
+- Ask `zparmley` to review `docs/roadmap.md`, in particular the phase split
+  (D-007) and the proposals for Q-003 through Q-009.
+- Resolve the questions that shape phase 1: Q-003, Q-004, Q-005, Q-006, Q-007,
+  Q-008, Q-009.
+- Start the phase 1 tasks in `docs/roadmap.md` (task 2 onwards).
+
+### Changelog
+
+- `BuildLogGuidelines.md`, `BuildLog.md` — Added by `buildlog init`.
+- `CLAUDE.md` — Added the build log pointer for agents.
+- `docs/roadmap.md` — Added the roadmap and the phase 1 specification.
+- `README.md` — Added the project description and development commands.
+- `pyproject.toml`, `uv.lock` — Added `pydantic` and `pytest`; set the
+  description.
+- `tests/test_smoke.py` — Added a smoke test so `uv run pytest` has a baseline.
+
+## 2026-12-10.2 Resolve the phase 1 CLI questions
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli, harness, docs
+
+### Summary
+
+`zparmley` answered Q-004 through Q-009. Updated `docs/roadmap.md` to match
+and added the `cyclopts` dependency. The requirement to count subagent tokens
+raised a new question about keys for subagent usages (Q-011).
+
+### Outcomes
+
+- `docs/roadmap.md` now specifies the final flag names, the range rules, the
+  mark file format, the token count definition, and the CLI library.
+- Added the `cyclopts` dependency.
+- Verification: `uv run pytest` passes (1 passed). No token counting code
+  exists yet. The files are not committed.
+
+### Decisions
+
+All decisions in this entry are by `zparmley`.
+
+- **D-010**: The range flags are `--after` and `--until`, and the mark forms
+  are `--after-mark` and `--until-mark`. Use these two words consistently in
+  the whole application. `--after=N` selects everything after line `N`, not
+  including line `N`. `--until=N` selects everything up to and including line
+  `N` — One consistent vocabulary. (Rejected: `--before`, `--since-mark`;
+  Resolves Q-004)
+- **D-011**: `.localtokens-mark` is a JSON object `{harness: key}`. The
+  harness is `claude`, `codex`, `agy`, or any later harness. The key is the
+  value that `localtokens --now --harness=NAME` prints. A new session between
+  `--mark` and `--after-mark` is a user error — The format is easy to reason
+  about. Session ID tracking is open as Q-010. (Resolves Q-005)
+- **D-012**: `--harness` is required. (Resolves Q-006)
+- **D-013**: The printed number is the sum of all token fields, and tokens of
+  subagents count — The contract of the CLI is: in this directory, where one
+  instance of the harness runs, `localtokens` tells you how many tokens were
+  used. (Resolves Q-007)
+- **D-014**: Use `cyclopts` for the CLI. (Rejected: `argparse`, `typer`,
+  `click`; Resolves Q-008)
+- **D-015**: If the directory has `claude` session logs but no running
+  `claude` session, `localtokens` fails with an error. (Resolves Q-009)
+
+### Findings
+
+- `claude` writes each subagent to its own log:
+  `~/.claude/projects/{encoded-cwd}/{session_id}/subagents/agent-{id}.jsonl`,
+  next to an `agent-{id}.meta.json` file. The lines have
+  `"isSidechain": true`, `agentId`, `timestamp`, and `message.usage`. The
+  main session log does not repeat these usages, so a line number of the main
+  log does not locate a subagent usage (Q-011).
+- The terms changed in `docs/roadmap.md`: "position" is now "key", to match
+  the wording of D-011.
+
+### Open Questions
+
+- **Q-010**: Does `.localtokens-mark` also record the session ID of each mark?
+  With the session ID, `--after-mark` can fail fast when the mark is from an
+  earlier session. Without the session ID, the format stays `{harness: key}`
+  (D-011). `zparmley` is open to discussion. Agent recommendation: record the
+  session ID, because D-004 asks `localtokens` to fail when a request cannot
+  be done correctly, and a mark from another session gives a wrong count
+  without an error.
+- **Q-011**: Which key does a `claude` subagent usage get? Subagent usages are
+  in separate log files, but `--after` and `--until` use line numbers of the
+  main session log. Proposal in `docs/roadmap.md`: the line number of the last
+  main-log line whose `timestamp` is not later than the `timestamp` of the
+  usage.
+
+### Next Steps
+
+- Resolve Q-003, Q-010, and Q-011 with `zparmley`.
+- Start the phase 1 tasks in `docs/roadmap.md` (task 2 onwards).
+
+### Changelog
+
+- `docs/roadmap.md` — Applied D-010 through D-015; added the subagent log
+  facts and the `--now` flag.
+- `pyproject.toml`, `uv.lock` — Added `cyclopts`.
+
+## 2026-12-10.3 Resolve the last phase 1 questions
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli, harness, docs
+
+### Summary
+
+`zparmley` answered Q-003, Q-010, and Q-011. Updated `docs/roadmap.md` to
+match. No open question blocks phase 1.
+
+### Outcomes
+
+- `docs/roadmap.md` specifies the final mark file format, the key rule for
+  subagent usages, and the error for two running sessions.
+- Verification: `uv run pytest` passes (1 passed). No token counting code
+  exists yet. The files are not committed.
+
+### Decisions
+
+All decisions in this entry are by `zparmley`.
+
+- **D-016**: `.localtokens-mark` records the session ID with each key:
+  `{harness: {"session": ID, "key": KEY}}`. `--after-mark` and `--until-mark`
+  fail if the session ID of the mark is not the resolved session — A mark
+  from another session gives a wrong count without an error, which conflicts
+  with D-004. (Rejected: the flat `{harness: key}` format; Resolves Q-010;
+  Supersedes the file format in D-011. The rest of D-011 stays valid.)
+- **D-017**: The key of a `claude` subagent usage is the line number of the
+  last main-log line whose `timestamp` is earlier than or equal to the
+  `timestamp` of the usage. `--until` and `--after` then apply to that key as
+  for any other usage. (Resolves Q-011)
+- **D-018**: If more than one `claude` session runs in the directory,
+  `localtokens` fails with an error, for now. (Resolves Q-003)
+
+### Findings
+
+- Known limit of D-017: a subagent usage that occurs after main-log line `N`
+  and before line `N + 1` gets key `N`. If `--mark` runs while a subagent
+  works and the main log is idle, `--after-mark` does not count the subagent
+  usages between the mark and the next main-log line. An exact result needs a
+  key that holds a time, not only a line number.
+- D-016 needs the session ID from the harness. `docs/roadmap.md` adds
+  `get_session_id()` to the `Harness` protocol.
+
+### Next Steps
+
+- Start the phase 1 tasks in `docs/roadmap.md` at task 2 (`errors.py` and
+  `models.py`). No open question blocks phase 1.
+
+### Changelog
+
+- `docs/roadmap.md` — Applied D-016, D-017, and D-018; added
+  `get_session_id()` to the `Harness` protocol.
+
+## 2026-12-10.4 Implement phase 1: the `claude` harness and the CLI
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: cli, harness, marks, tests
+
+### Summary
+
+Implemented phase 1 of `docs/roadmap.md`: the `Harness` protocol, the `claude`
+harness with subagent logs, the mark file, and the `cyclopts` CLI. All tests
+pass, and the CLI total for a real session matched an independent sum.
+
+### Outcomes
+
+- `localtokens --harness=claude` prints the token count of the one `claude`
+  session that runs in the working directory, subagents included.
+- `--after`, `--until`, `--now`, `--mark`, `--after-mark`, and `--until-mark`
+  work as specified in D-010, D-011, and D-016.
+- Each ambiguous or impossible request gives an error on stderr: exit status
+  `1` for a `LocalTokensError`, `2` for a usage error.
+- Verification: `uv run pytest` passes (46 passed). Against the real `claude`
+  session of this work, the CLI total (1862101 at key 322) was equal to an
+  independent sum, and `--until=100` plus `--after=100` was equal to the total.
+- Not verified: subagent logs of a real session (that session had no
+  subagents), and User Story 1 from a separate terminal tab.
+- The files are not committed.
+
+### Decisions
+
+All decisions in this entry are by the agent. `zparmley` has not reviewed
+them.
+
+- **D-019**: `ClaudeHarness` finds the session log with the glob
+  `~/.claude/projects/*/{session_id}.jsonl`, and fails unless exactly one file
+  matches — `localtokens` then does not depend on the rules that encode the
+  working directory into a directory name. (Rejected: compute the encoded
+  name)
+- **D-020**: A last log line with no newline has no key and is not read. A
+  complete line that is not valid JSON is an error — The harness can be in the
+  middle of a write when `localtokens` reads the log.
+- **D-021**: A `claude` session is running if `~/.claude/sessions/{pid}.json`
+  names a live `pid` (`os.kill(pid, 0)`) and its `cwd` is equal to the working
+  directory after `os.path.realpath`. A session record that cannot be read is
+  an error.
+- **D-022**: A subagent usage that is earlier than every main-log line gets
+  key `0` — Follows from D-017; key `0` is before line 1.
+- **D-023**: `--after-mark` with `--until-mark` is a usage error, and an
+  unknown `--harness` name is a `LocalTokensError` (exit status `1`).
+- **D-024**: Tests build synthetic session data in `tmp_path` with the
+  `FakeClaude` helper in `tests/conftest.py`, and set `HOME` to a temporary
+  directory — Each test shows its data. (Rejected: static files in
+  `tests/fixtures/claude/`; Supersedes the fixture part of D-008)
+
+### Findings
+
+- `cyclopts` 5.7.4: `app(argv, exit_on_error=False, print_error=False)` raises
+  `CycloptsError` subclasses for usage errors, but still raises `SystemExit`
+  after a command returns or after `--help`. `main()` in
+  `src/localtokens/cli.py` handles both.
+- `cyclopts` adds a `--no-...` form for each `bool` flag unless the parameter
+  has `Parameter(negative="")`.
+- When `--harness` is missing, the `cyclopts` message is "Parameter --harness
+  requires an argument."
+- `~/.claude/sessions/{pid}.json` also has a `procStart` field. D-021 does not
+  use this field, so a reused `pid` can make an ended session look alive.
+- `--after-mark` directly after `--mark` can print `0` while the harness
+  works: the harness writes a response to the log only when the response is
+  complete.
+
+### Next Steps
+
+- `zparmley`: run the `claude` steps of User Story 1 from a separate terminal
+  tab, and check the count for a session that used subagents (phase 1 task 7
+  in `docs/roadmap.md`).
+- Start phase 2 (the `codex` harness): resolve Q-002 first, and find how to
+  tell a running `codex` session from an ended one.
+
+### Changelog
+
+- `src/localtokens/errors.py` — Added `LocalTokensError` and its subclasses.
+- `src/localtokens/models.py` — Added `Key`, `TokenUsage`, `MarkEntry`,
+  `MarkFile`.
+- `src/localtokens/harnesses/base.py` — Added the `Harness` protocol,
+  `validate_range()`, and `in_range()`.
+- `src/localtokens/harnesses/__init__.py` — Added the `HARNESSES` registry and
+  `get_harness()`.
+- `src/localtokens/harnesses/claude.py` — Added `ClaudeHarness`.
+- `src/localtokens/marks.py` — Added `write_mark()` and `read_mark()`.
+- `src/localtokens/cli.py` — Added the `cyclopts` app and `main()`.
+- `src/localtokens/__init__.py` — `main()` now runs the CLI.
+- `tests/conftest.py`, `tests/test_claude_harness.py`, `tests/test_cli.py` —
+  Added the tests. Removed `tests/test_smoke.py`.
+- `.gitignore` — Added `.localtokens-mark`.
+- `README.md`, `docs/roadmap.md` — Added usage and the phase 1 status.

@@ -1,2 +1,9 @@
+"""localtokens: count the tokens that a coding agent session has used."""
+
+import sys
+
+
 def main() -> None:
-    print("Hello from localtokens!")
+    from localtokens.cli import main as cli_main
+
+    sys.exit(cli_main())

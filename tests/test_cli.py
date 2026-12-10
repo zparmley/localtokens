@@ -1,0 +1,141 @@
+import json
+
+import pytest
+
+from localtokens.cli import main
+
+from conftest import SESSION, FakeClaude, assistant
+
+OTHER = "22222222-aaaa-4bbb-8ccc-000000000002"
+C = "--harness=claude"
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    status = main(list(argv))
+    captured = capsys.readouterr()
+    return status, captured.out, captured.err
+
+
+def test_default_command_prints_only_the_number(session: FakeClaude, capsys) -> None:
+    assert run(capsys, C) == (0, "1110\n", "")
+
+
+def test_harness_value_can_be_a_separate_argument(session: FakeClaude, capsys) -> None:
+    assert run(capsys, "--harness", "claude") == (0, "1110\n", "")
+
+
+def test_after_and_until(session: FakeClaude, capsys) -> None:
+    assert run(capsys, C, "--after=5")[1] == "1000\n"
+    assert run(capsys, C, "--until=5")[1] == "110\n"
+    assert run(capsys, C, "--after=3", "--until", "5")[1] == "100\n"
+
+
+def test_now_prints_the_key(session: FakeClaude, capsys) -> None:
+    assert run(capsys, C, "--now") == (0, "6\n", "")
+
+
+def test_mark_then_after_mark_and_until_mark(session: FakeClaude, capsys) -> None:
+    assert run(capsys, C, "--mark") == (0, "", "")
+    marks = json.loads((session.cwd / ".localtokens-mark").read_text())
+    assert marks == {"claude": {"session": SESSION, "key": 6}}
+    assert run(capsys, C, "--after-mark")[1] == "0\n"
+
+    session.append_log([assistant("m4", 7, (1, 1, 1, 1))])
+    assert run(capsys, C, "--after-mark")[1] == "4\n"
+    assert run(capsys, C, "--until-mark")[1] == "1110\n"
+    assert run(capsys, C)[1] == "1114\n"
+    assert run(capsys, C, "--after-mark", "--until=7")[1] == "4\n"
+
+
+def test_mark_keeps_the_marks_of_other_harnesses(session: FakeClaude, capsys) -> None:
+    path = session.cwd / ".localtokens-mark"
+    path.write_text(json.dumps({"codex": {"session": "x", "key": 87}}))
+    assert run(capsys, C, "--mark")[0] == 0
+    assert json.loads(path.read_text()) == {
+        "codex": {"session": "x", "key": 87},
+        "claude": {"session": SESSION, "key": 6},
+    }
+
+
+def test_after_mark_without_a_mark_file_is_an_error(session: FakeClaude, capsys) -> None:
+    status, out, err = run(capsys, C, "--after-mark")
+    assert (status, out) == (1, "")
+    assert "No mark file" in err
+
+
+def test_after_mark_without_a_mark_for_the_harness_is_an_error(session: FakeClaude, capsys) -> None:
+    (session.cwd / ".localtokens-mark").write_text(json.dumps({"codex": {"session": "x", "key": 1}}))
+    status, out, err = run(capsys, C, "--until-mark")
+    assert (status, out) == (1, "")
+    assert "no mark for harness 'claude'" in err
+
+
+def test_a_mark_from_another_session_is_an_error(session: FakeClaude, capsys) -> None:
+    (session.cwd / ".localtokens-mark").write_text(json.dumps({"claude": {"session": OTHER, "key": 2}}))
+    status, out, err = run(capsys, C, "--after-mark")
+    assert (status, out) == (1, "")
+    assert OTHER in err and SESSION in err
+
+
+def test_a_mark_file_that_is_not_valid_is_an_error(session: FakeClaude, capsys) -> None:
+    (session.cwd / ".localtokens-mark").write_text('{"claude": 6}')
+    assert run(capsys, C, "--after-mark")[0] == 1
+    assert run(capsys, C, "--mark")[0] == 1
+    assert (session.cwd / ".localtokens-mark").read_text() == '{"claude": 6}'
+
+
+@pytest.mark.parametrize(
+    "argv, message",
+    [
+        (["--after=7"], "past the end"),
+        (["--until=7"], "past the end"),
+        (["--after=-1"], "negative"),
+        (["--after=5", "--until=5"], "Empty range"),
+        (["--after=5", "--until=4"], "Empty range"),
+    ],
+)
+def test_range_errors(session: FakeClaude, capsys, argv: list[str], message: str) -> None:
+    status, out, err = run(capsys, C, *argv)
+    assert (status, out) == (1, "")
+    assert message in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        [C, "--now", "--mark"],
+        [C, "--now", "--after=1"],
+        [C, "--mark", "--until=1"],
+        [C, "--mark", "--after-mark"],
+        [C, "--after=1", "--after-mark"],
+        [C, "--until=1", "--until-mark"],
+        [C, "--after-mark", "--until-mark"],
+        [C, "--after=x"],
+        [C, "--bogus"],
+        [C, "extra"],
+    ],
+)
+def test_usage_errors_exit_with_status_2(session: FakeClaude, capsys, argv: list[str]) -> None:
+    status, out, err = run(capsys, *argv)
+    assert (status, out) == (2, "")
+    assert err.startswith("localtokens: usage error:")
+    assert not (session.cwd / ".localtokens-mark").exists()
+
+
+def test_unknown_harness_lists_the_known_names(session: FakeClaude, capsys) -> None:
+    status, out, err = run(capsys, "--harness=codex")
+    assert (status, out) == (1, "")
+    assert "Unknown harness 'codex'. Known harnesses: claude." in err
+
+
+def test_no_running_session_is_an_error(fake: FakeClaude, capsys) -> None:
+    status, out, err = run(capsys, C)
+    assert (status, out) == (1, "")
+    assert "No running claude session" in err
+
+
+def test_help_exits_with_status_0(capsys) -> None:
+    status, out, _ = run(capsys, "--help")
+    assert status == 0
+    assert "--after-mark" in out
