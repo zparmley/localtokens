@@ -47,7 +47,8 @@ def count(
     Parameters
     ----------
     harness
-        The agent harness that runs in this directory: claude or codex.
+        The agent harness that runs in this directory: agy, claude, or
+        codex.
     after
         Count only tokens after this key (the key itself is not included).
     until

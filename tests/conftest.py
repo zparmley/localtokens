@@ -1,12 +1,14 @@
-"""Builders for synthetic Claude Code and Codex session data.
+"""Builders for synthetic Claude Code, Codex, and agy session data.
 
-Tests never read the real `~/.claude` or `~/.codex`. `FakeClaude` and
-`FakeCodex` write the same layouts under a temporary home directory.
+Tests never read the real `~/.claude`, `~/.codex`, or `~/.gemini`.
+`FakeClaude`, `FakeCodex`, and `FakeAgy` write the same layouts under a
+temporary home directory.
 """
 
 import fcntl
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -200,3 +202,116 @@ def codex_session(fake_codex: FakeCodex) -> FakeCodex:
     fake_codex.add_running_thread()
     fake_codex.write_log(codex_main_log(fake_codex.cwd))
     return fake_codex
+
+
+CONVERSATION = "a0000000-0000-4000-8000-000000000001"
+
+
+def pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def pb_int(number: int, value: int) -> bytes:
+    return pb_varint(number << 3) + pb_varint(value)
+
+
+def pb_bytes(number: int, value: bytes) -> bytes:
+    return pb_varint(number << 3 | 2) + pb_varint(len(value)) + value
+
+
+def agy_metadata(usage: tuple[int, int, int, int] | None) -> bytes:
+    """Step metadata. `usage` is (input, output, cache write, cache read)."""
+    metadata = pb_bytes(1, pb_int(1, 1796900000)) + pb_int(3, 2)
+    if usage is not None:
+        model_usage = (
+            pb_int(1, 1532)  # model enum: not a token count
+            + pb_int(2, usage[0])
+            + pb_int(3, usage[1])
+            + pb_int(4, usage[2])
+            + pb_int(5, usage[3])
+            + pb_int(6, 24)  # API provider: not a token count
+            + pb_bytes(7, b"message-id")
+            + pb_int(9, usage[1])  # thinking tokens: a part of output tokens
+            + pb_int(10, 0)
+        )
+        metadata += pb_bytes(9, model_usage)
+    return metadata + pb_int(11, 1532)
+
+
+class FakeAgy:
+    def __init__(self, home: Path, cwd: Path) -> None:
+        self.home = home
+        self.cwd = cwd
+        self.root = home / ".gemini" / "antigravity-cli"
+        self.presence = self.root / "presence"
+        self.conversations = self.root / "conversations"
+        self.presence.mkdir(parents=True)
+        self.conversations.mkdir()
+        self.index = self.root / "conversation_summaries.db"
+        with sqlite3.connect(self.index) as db:
+            db.execute(
+                "CREATE TABLE conversation_summaries (conversation_id text, "
+                "workspace_uris text NOT NULL, "
+                "parent_conversation_id text NOT NULL DEFAULT '')"
+            )
+        self._held: list[int] = []
+
+    def add_summary(self, conversation: str = CONVERSATION, cwd: Path | None = None, parent: str = "", workspace_uris: str | None = None) -> None:
+        uris = workspace_uris or json.dumps([(cwd or self.cwd).as_uri()])
+        with sqlite3.connect(self.index) as db:
+            db.execute("INSERT INTO conversation_summaries VALUES (?, ?, ?)", (conversation, uris, parent))
+
+    def add_presence(self, conversation: str = CONVERSATION, held: bool = True) -> None:
+        """Create the presence lock file; `held` holds a real `flock` lock on it."""
+        path = self.presence / f"{conversation}.lock"
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR)
+        if held:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._held.append(descriptor)
+        else:
+            os.close(descriptor)
+
+    def database(self, conversation: str = CONVERSATION) -> Path:
+        return self.conversations / f"{conversation}.db"
+
+    def create_database(self, conversation: str = CONVERSATION) -> None:
+        with sqlite3.connect(self.database(conversation)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, metadata blob)")
+
+    def add_step(self, idx: int, usage: tuple[int, int, int, int] | None = None, metadata: bytes | None = None, conversation: str = CONVERSATION) -> None:
+        blob = metadata if metadata is not None else agy_metadata(usage)
+        with sqlite3.connect(self.database(conversation)) as db:
+            db.execute("INSERT INTO steps VALUES (?, ?, ?)", (idx, 15 if usage else 14, blob))
+
+    def close(self) -> None:
+        for descriptor in self._held:
+            os.close(descriptor)
+
+
+@pytest.fixture
+def fake_agy(sandbox: tuple[Path, Path]):
+    agy = FakeAgy(*sandbox)
+    yield agy
+    agy.close()
+
+
+@pytest.fixture
+def agy_session(fake_agy: FakeAgy) -> FakeAgy:
+    """Steps 0 to 5. Usages: step 2 (10), step 4 (100), step 5 (1000)."""
+    fake_agy.add_presence()
+    fake_agy.add_summary()
+    fake_agy.create_database()
+    fake_agy.add_step(0)
+    fake_agy.add_step(1)
+    fake_agy.add_step(2, usage=(1, 2, 3, 4))
+    fake_agy.add_step(3)
+    fake_agy.add_step(4, usage=(10, 20, 30, 40))
+    fake_agy.add_step(5, usage=(100, 200, 300, 400))
+    return fake_agy

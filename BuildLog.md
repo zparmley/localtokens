@@ -10,32 +10,38 @@ interpret this file.
 
 ### Baseline
 
-Phases 1 and 2 are implemented: `localtokens --harness=claude` and
-`localtokens --harness=codex` count tokens, with `--after`, `--until`, `--now`,
+Phases 1, 2, and 3 are implemented: `localtokens` counts tokens for the
+`claude`, `codex`, and `agy` harnesses, with `--after`, `--until`, `--now`,
 `--mark`, `--clear-mark`, `--after-mark`, and `--until-mark`. `uv run pytest`
-passes (70 tests). All work is committed on `main`. `zparmley` wants commits
+passes (92 tests). All work is committed on `main`. `zparmley` wants commits
 directly on `main`, without branches, for now.
 
 ### Living Docs
 
 - [README.md](README.md) — Project description, usage, and development
   commands.
-- [docs/roadmap.md](docs/roadmap.md) — Roadmap; the phase 1 and phase 2
-  specifications, their status, and verified log format facts.
+- [docs/roadmap.md](docs/roadmap.md) — Roadmap; the specifications of phases
+  1 to 3, their status, and verified log format facts.
 
 ### Active Open Questions
 
-- **Q-001**: Can `localtokens` count tokens for `agy` at all? `zparmley` expects
-  yes, but this is not verified.
+- **Q-012**: How does `localtokens` count the tokens of `agy` child
+  conversations (subagents)? `conversation_summaries.db` has
+  `parent_conversation_id`, but no child conversation exists in the inspected
+  data, so the format is not verified. Until this is resolved, `AgyHarness`
+  fails for a session that has child conversations (D-038). A proposal: read
+  the `steps` of each child database and give each usage a key by timestamp,
+  as in D-017 (field 1 of `steps.metadata` looks like a timestamp).
 
 ### Next Steps
 
-- `zparmley`: run User Story 1 by hand from a separate terminal tab, and
-  check the count for a `claude` session that used subagents.
-- Commit the `--clear-mark` work when `zparmley` asks.
-- Phase 3 (the `agy` harness): resolve Q-001. A `codex` session in this
-  directory researched where `agy` keeps token counts and prices on
-  2026-12-10; ask `zparmley` for the result before a new investigation.
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
+  the count for a `claude` session that used subagents, and review the agent
+  decisions D-035 through D-039.
+- Commit the phase 3 work when `zparmley` asks.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- Phase 4 (per-model features) in `docs/roadmap.md`.
 
 ## 2026-12-10.0 Initial session
 
@@ -681,3 +687,116 @@ harness from `.localtokens-mark`.
 - `src/localtokens/harnesses/__init__.py` — Added `require_known_harness()`.
 - `tests/test_cli.py` — Added the `--clear-mark` tests.
 - `README.md`, `docs/roadmap.md` — Documented `--clear-mark`.
+
+## 2026-12-10.7 Implement phase 3: the `agy` harness
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: harness, tests, docs
+
+### Summary
+
+Committed `--clear-mark`, then implemented the `agy` harness. `zparmley` gave
+the result of a `codex` investigation: `agy` keeps token usage in the protobuf
+column `steps.metadata`. The agent verified this, found how `agy` marks a
+running conversation, and checked the total against a real `agy` session.
+
+### Outcomes
+
+- `localtokens --harness=agy` prints the token count of the one `agy` session
+  that runs in the working directory. All range and mark flags work for
+  `agy`.
+- `localtokens` reads protobuf with its own small reader,
+  `src/localtokens/harnesses/protobuf.py`, and has no protobuf dependency.
+- Moved `lock_is_held()` to `src/localtokens/harnesses/locks.py`, shared by
+  `codex` and `agy`.
+- Verification: `uv run pytest` passes (92 passed). Against the real `agy`
+  session in another project directory, the CLI total at key 3215 (297209760)
+  was equal to an independent sum over the same database, and `--until=1000`
+  plus `--after=1000` was equal to the total. From this directory, where no
+  `agy` session runs, the CLI gave the "No running agy session" error.
+- Not verified on real data: `--mark` with `agy`, child conversations, and
+  `cache_write_tokens` (no step in the data has this field).
+- The phase 3 files are not committed.
+
+### Decisions
+
+D-035 through D-039 are by the agent. `zparmley` has not reviewed them.
+
+- **D-035**: An `agy` conversation is running if another process holds a
+  `flock` lock on `~/.gemini/antigravity-cli/presence/{conversation_id}.lock`.
+  The session for a directory is the one running conversation that has no
+  `parent_conversation_id` and whose `workspace_uris` in
+  `conversation_summaries.db` contain the working directory — The same method
+  as D-025. (Rejected: `cache/last_conversations.json`, which maps a directory
+  to its last conversation whether or not it runs; Resolves Q-001)
+- **D-036**: For `agy`, `tokens` is `input_tokens + output_tokens +
+  cache_write_tokens + cache_read_tokens` from field 9 of `steps.metadata` —
+  The `agy` form of D-013. Thinking and response output tokens are parts of
+  `output_tokens` and are not added again. (Rejected: the `gen_metadata`
+  table, which misses the usage of some steps)
+- **D-037**: The `agy` key is `steps.idx`, which is 0-based. `--now` prints
+  the highest `idx` — The key is then the value that a user sees in the
+  database. `claude` and `codex` keys stay 1-based line numbers. (Rejected:
+  `idx + 1`)
+- **D-038**: `AgyHarness` fails if the session has child conversations — D-013
+  says that subagent tokens count, and the format of child conversations is
+  not verified, so a count without them can be wrong without an error (D-004).
+  See Q-012.
+- **D-039**: `AgyHarness` opens the SQLite databases with `mode=ro`, not
+  `immutable=1` — Only `mode=ro` reads the write-ahead log, which holds the
+  newest steps of a running conversation. The cost: SQLite creates empty
+  `-shm` and `-wal` files next to a database that has none.
+
+### Findings
+
+Verified on 2026-12-10 with `agy` 1.5.26 on macOS. `docs/roadmap.md` has the
+full list of format facts.
+
+- The `agy` process does not keep the conversation database open, so open
+  files do not identify the conversation. The presence lock does.
+- The field numbers of the usage message are in the `agy` binary as a protobuf
+  descriptor: a search for `thinking_output_tokens` in the binary gives the
+  field names with their numbers.
+- `gen_metadata` and `steps` gave equal sums in 9 of 10 databases. In the
+  tenth, steps with `step_type` 23 had usage with no `gen_metadata` row.
+- The usage message has a model cost field, but no database has a non-zero
+  value. `TokenUsage.cost` and `TokenUsage.model` are `None` for `agy`.
+- During the check, `localtokens` created
+  `7c8af214-3788-45a4-8737-f773c8628a14.db-shm` and `.db-wal` in
+  `~/.gemini/antigravity-cli/conversations/` (D-039).
+- Step timestamps (field 1 of `steps.metadata`) were not in ascending order
+  in one database. A timestamp rule for child conversations (Q-012) must not
+  assume order.
+
+### Open Questions
+
+- **Q-012**: How does `localtokens` count the tokens of `agy` child
+  conversations (subagents)? `conversation_summaries.db` has
+  `parent_conversation_id`, but no child conversation exists in the inspected
+  data, so the format is not verified. Until this is resolved, `AgyHarness`
+  fails for a session that has child conversations (D-038). A proposal: read
+  the `steps` of each child database and give each usage a key by timestamp,
+  as in D-017 (field 1 of `steps.metadata` looks like a timestamp).
+
+### Next Steps
+
+- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
+  the count for a `claude` session that used subagents, and review the agent
+  decisions D-035 through D-039.
+- Commit the phase 3 work when `zparmley` asks.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- Phase 4 (per-model features) in `docs/roadmap.md`.
+
+### Changelog
+
+- `src/localtokens/harnesses/agy.py` — Added `AgyHarness`.
+- `src/localtokens/harnesses/protobuf.py` — Added `read_fields()`.
+- `src/localtokens/harnesses/locks.py` — Added `lock_is_held()`, moved from
+  `codex.py`.
+- `src/localtokens/harnesses/__init__.py` — Registered `agy`.
+- `tests/conftest.py` — Added `FakeAgy` and the protobuf builders.
+- `tests/test_agy_harness.py`, `tests/test_cli.py` — Added the `agy` tests.
+  The unknown harness name in tests is now `cursor`.
+- `README.md`, `docs/roadmap.md` — Added `agy` usage and the phase 3
+  specification.

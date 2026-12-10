@@ -22,7 +22,7 @@ refer to [BuildLog.md](../BuildLog.md).
 |---|---|---|
 | 1 | Core architecture and the `claude` harness, end to end | Implemented; manual check open |
 | 2 | The `codex` harness (completes User Story 1) | Implemented; manual check open |
-| 3 | The `agy` harness, if feasible (Q-001) | Not started |
+| 3 | The `agy` harness | Implemented; child conversations open (Q-012) |
 | 4 | Per-model features: `--model`, `list-models`, cost | Not started |
 
 ## Phase 1: Core Architecture and the `claude` Harness
@@ -313,10 +313,75 @@ thread. A usage in a child thread gets its key by timestamp, as in D-017.
 
 ## Phase 3: The `agy` Harness
 
-- Resolve Q-001. Facts verified on 2026-12-10: `agy` keeps data in
-  `~/.gemini/antigravity-cli/`, with one SQLite file per conversation in
-  `conversations/{id}.db`. `~/.gemini/projects.json` maps directories to
-  project names. Whether the SQLite files hold token counts is not known.
+### Status
+
+Implemented on 2026-12-10 (`2026-12-10.7` entry in `BuildLog.md`). `uv run
+pytest` passes. `AgyHarness` in `src/localtokens/harnesses/agy.py` follows the
+same protocol, range rules, and mark file as the other harnesses. Open: child
+conversations (Q-012).
+
+### `agy` Harness
+
+Facts verified on 2026-12-10 with `agy` 1.5.26 on macOS, on 10 conversation
+databases. These formats are internal to `agy` and can change.
+
+- **Data directory**: `~/.gemini/antigravity-cli/`.
+- **Running conversations**: `presence/{conversation_id}.lock`. The `agy`
+  process holds a `flock` lock on the file while the conversation is open,
+  also while idle. The file stays after the conversation ends, with no lock.
+- **Conversation index**: `conversation_summaries.db` (SQLite). The table
+  `conversation_summaries` has `conversation_id`, `workspace_uris` (a JSON
+  list of `file://` URIs), and `parent_conversation_id` (empty for a root
+  conversation).
+- **Conversation data**: `conversations/{conversation_id}.db` (SQLite, WAL
+  journal mode). The table `steps` has one row per step: `idx` (0-based, no
+  gaps in the inspected databases), `step_type`, and `metadata` (a protobuf
+  message).
+- **Usage**: field 9 of `steps.metadata` is the model usage of the API
+  response that produced the step. Its fields, from the message descriptor in
+  the `agy` binary: `model` 1 (an enum number), `input_tokens` 2,
+  `output_tokens` 3, `cache_write_tokens` 4, `cache_read_tokens` 5,
+  `api_provider` 6, `message_id` 7, `thinking_output_tokens` 9,
+  `response_output_tokens` 10. Fields 9 and 10 add up to field 3. Field 5 is
+  not a part of field 2 (a step had `input_tokens` 3196 and
+  `cache_read_tokens` 8929).
+- **No duplicates**: across 1725 step usages, no `message_id` appears twice.
+- **Do not use `gen_metadata` for the sum**: the table has one row per
+  generation with the same usage, but it has no row for the usage of steps
+  with `step_type` 23. In one database the `steps` sum was 297209760 and the
+  `gen_metadata` sum was 293030863.
+- **Not seen in the data**: `cache_write_tokens`, a non-zero model cost, and
+  child conversations.
+
+Session resolution (D-035):
+
+1. List `presence/*.lock` and keep the files on which another process holds a
+   `flock` lock. The file name gives the conversation ID.
+2. Read the row of each conversation from `conversation_summaries.db`. A
+   running conversation with no row is an error.
+3. Drop conversations that have a `parent_conversation_id`. Keep conversations
+   whose `workspace_uris` contain the working directory, after symlinks are
+   resolved.
+4. Exactly one conversation: that is the session. None, or more than one:
+   error.
+
+Token count (D-036, D-037): `tokens` is `input_tokens + output_tokens +
+cache_write_tokens + cache_read_tokens` of each step that has a usage. The key
+is `steps.idx`, so `agy` keys are 0-based and `--now` prints the highest
+`idx`.
+
+### Open Items
+
+- Child conversations (Q-012): `AgyHarness` fails if the session has child
+  conversations in `conversation_summaries.db`.
+- `TokenUsage.model` is `None` for `agy`. The usage has only an enum number;
+  the model name (for example `gemini-4-neon`) is in `gen_metadata`. Phase 4
+  needs the name.
+- The workspace of a conversation is not always the directory where `agy`
+  runs: one conversation was continued from a subdirectory of its workspace.
+  `localtokens` finds that session only from the workspace directory.
+- `AgyHarness` opens the databases with `mode=ro`. SQLite then creates empty
+  `-shm` and `-wal` files next to a database that has none.
 
 ## Phase 4: Per-Model Features
 

@@ -4,7 +4,7 @@ import pytest
 
 from localtokens.cli import main
 
-from conftest import SESSION, THREAD, FakeClaude, FakeCodex, assistant, usage_record
+from conftest import CONVERSATION, SESSION, THREAD, FakeAgy, FakeClaude, FakeCodex, assistant, usage_record
 
 OTHER = "22222222-aaaa-4bbb-8ccc-000000000002"
 C = "--harness=claude"
@@ -128,9 +128,9 @@ def test_usage_errors_exit_with_status_2(session: FakeClaude, capsys, argv: list
 
 
 def test_unknown_harness_lists_the_known_names(session: FakeClaude, capsys) -> None:
-    status, out, err = run(capsys, "--harness=agy")
+    status, out, err = run(capsys, "--harness=cursor")
     assert (status, out) == (1, "")
-    assert "Unknown harness 'agy'. Known harnesses: claude, codex." in err
+    assert "Unknown harness 'cursor'. Known harnesses: agy, claude, codex." in err
 
 
 def test_no_running_session_is_an_error(fake: FakeClaude, capsys) -> None:
@@ -205,7 +205,20 @@ def test_clear_mark_without_a_mark_is_an_error(sandbox, capsys) -> None:
 
 def test_clear_mark_with_an_unknown_harness_is_an_error(sandbox, capsys) -> None:
     _, cwd = sandbox
-    (cwd / ".localtokens-mark").write_text(json.dumps({"agy": {"session": "x", "key": 1}}))
-    status, out, err = run(capsys, "--harness=agy", "--clear-mark")
-    assert (status, out) == (1, "") and "Unknown harness 'agy'" in err
+    (cwd / ".localtokens-mark").write_text(json.dumps({"cursor": {"session": "x", "key": 1}}))
+    status, out, err = run(capsys, "--harness=cursor", "--clear-mark")
+    assert (status, out) == (1, "") and "Unknown harness 'cursor'" in err
     assert (cwd / ".localtokens-mark").exists()
+
+
+def test_agy_commands(agy_session: FakeAgy, capsys) -> None:
+    A = "--harness=agy"
+    assert run(capsys, A) == (0, "1110\n", "")
+    assert run(capsys, A, "--now") == (0, "5\n", "")
+    assert run(capsys, A, "--until=0") == (0, "0\n", "")
+    assert run(capsys, A, "--mark") == (0, "", "")
+    marks = json.loads((agy_session.cwd / ".localtokens-mark").read_text())
+    assert marks == {"agy": {"session": CONVERSATION, "key": 5}}
+    agy_session.add_step(6, usage=(1, 1, 1, 1))
+    assert run(capsys, A, "--after-mark") == (0, "4\n", "")
+    assert run(capsys, A, "--until-mark") == (0, "1110\n", "")

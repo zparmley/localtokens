@@ -4,11 +4,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from localtokens.errors import UnknownHarnessError
+from localtokens.harnesses.agy import AgyHarness
 from localtokens.harnesses.base import Harness
 from localtokens.harnesses.claude import ClaudeHarness
 from localtokens.harnesses.codex import CodexHarness
 
 HARNESSES: dict[str, Callable[[Path], Harness]] = {
+    AgyHarness.name: AgyHarness,
     ClaudeHarness.name: ClaudeHarness,
     CodexHarness.name: CodexHarness,
 }

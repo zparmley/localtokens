@@ -11,7 +11,6 @@ All file locations and formats here are internal to Codex and can change.
 - Token usage: one `token_usage_record` line per API response.
 """
 
-import fcntl
 import os
 from collections.abc import Callable
 from datetime import datetime
@@ -23,6 +22,7 @@ from pydantic import BaseModel, ValidationError
 from localtokens.errors import SessionError
 from localtokens.harnesses.base import in_range
 from localtokens.harnesses.jsonl import MainLogClock, read_lines, read_timestamp
+from localtokens.harnesses.locks import lock_is_held
 from localtokens.models import Key, TokenUsage
 
 
@@ -58,23 +58,6 @@ class _Response(BaseModel):
     timestamp: datetime | None
     tokens: int
     model: str | None
-
-
-def lock_is_held(path: Path) -> bool:
-    """Return True if another process holds a `flock` lock on `path`."""
-    try:
-        descriptor = os.open(path, os.O_RDONLY)
-    except FileNotFoundError:
-        return False  # The thread ended while localtokens listed the locks.
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        return False
-    finally:
-        os.close(descriptor)
 
 
 def _read_meta(log: Path) -> _Meta:
