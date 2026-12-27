@@ -162,3 +162,11 @@ def test_usage_has_the_four_categories(session: FakeClaude) -> None:
     # m3 is (input, cache write, cache read, output) = (100, 200, 300, 400).
     assert (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens, usage.output_tokens) == (100, 300, 200, 400)
     assert usage.tokens == 1000
+
+
+def test_a_main_log_that_ends_mid_character_is_read(session: FakeClaude) -> None:
+    partial = '{"type": "assistant", "note": "'.encode() + "€".encode("utf-8")[:2]
+    with session.log_path().open("ab") as log:
+        log.write(partial)
+    assert harness(session).get_now() == 6
+    assert total(session) == 1110
