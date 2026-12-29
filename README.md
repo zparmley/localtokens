@@ -151,10 +151,6 @@ The categories do not overlap, so they add up to the total:
   `~/.gemini/antigravity-cli`). These formats are not public and can change.
   The formats were verified on 2026-12-10 with `codex` 0.175.0 and `agy`
   1.5.26; see [docs/roadmap.md](docs/roadmap.md).
-- `--auto-select-by-pid` is verified with real sessions only for `claude`.
-  The `codex` and `agy` variables are named in their programs, but it is not
-  verified that the harnesses set them for the commands that they run. If a
-  variable is not set, `localtokens` fails.
 - The directory must match exactly: `localtokens` does not find a session that
   runs in a parent or child directory. For `agy`, the directory is the
   workspace of the conversation.

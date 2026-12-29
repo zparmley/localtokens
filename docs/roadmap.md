@@ -412,9 +412,9 @@ through D-049. Three ways select the session:
    - `agy`: `$ANTIGRAVITY_CONVERSATION_ID`, and the presence lock must be
      held.
 
-Open (Q-013): the `codex` and `agy` variable names are from the programs'
-binaries. It is not verified that the harnesses set the variables for the
-commands that they run.
+Verified on 2026-12-10 for all three harnesses: for `claude` by the agent, and
+for `codex` and `agy` by `zparmley`, who ran `--auto-select-by-pid` from
+inside each harness (Q-013, D-050).
 
 Other facts: Claude Code sets `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` for
 its commands; `localtokens` does not use them. A harness that runs inside a

@@ -15,7 +15,8 @@ Phases 1, 2, and 3 are implemented: `localtokens` counts tokens for the
 `--mark`, `--clear-mark`, `--after-mark`, `--until-mark`, and `--breakdown`.
 A session is selected by directory (`--harness`), by ID (`--session`), or by
 the process that runs the command (`--auto-select-by-pid`). `uv run pytest`
-passes (130 tests). All work is committed on `main` and pushed to `origin`
+passes (130 tests). The documentation change of `2026-12-10.12` is not
+committed; all other work is committed on `main` and pushed to `origin`
 (`git@github.com:zparmley/localtokens.git`). `zparmley` wants commits directly
 on `main`, without branches, for now.
 
@@ -35,24 +36,19 @@ on `main`, without branches, for now.
   fails for a session that has child conversations (D-038). A proposal: read
   the `steps` of each child database and give each usage a key by timestamp,
   as in D-017 (field 1 of `steps.metadata` looks like a timestamp).
-- **Q-013**: Do `codex` and `agy` set `CODEX_THREAD_ID` and
-  `ANTIGRAVITY_CONVERSATION_ID` for the commands that they run? The names are
-  in the binaries, but no command was run inside these harnesses to check.
-  `--auto-select-by-pid` for `codex` and `agy` depends on the answer. To
-  check: ask each harness to run `localtokens --auto-select-by-pid --now`.
 
 ### Next Steps
 
-- Commit and push the `--breakdown` and session selection work when
-  `zparmley` asks.
-- Resolve Q-013: run `localtokens --auto-select-by-pid --now` from inside a
-  `codex` session and an `agy` session.
-- `zparmley`: run User Story 1 by hand from a separate terminal tab, check
-  the count for a `claude` session that used subagents, and review the agent
-  decisions D-035 through D-039, D-041, and D-047 through D-049.
+- Commit and push the documentation change of this entry when `zparmley`
+  asks.
+- `zparmley` decides what is next. The agent proposed, in this order: check
+  the count for a real `claude` session that used subagents; phase 4
+  (`--model`, `list-models`) in `docs/roadmap.md`; add a license file, because
+  the repository is public.
 - Resolve Q-012 when an `agy` session with child conversations exists to
   inspect.
-- Phase 4 (per-model features) in `docs/roadmap.md`.
+- `zparmley`: review the agent decisions D-035 through D-039, D-041, and D-047
+  through D-049.
 
 ## 2026-12-10.0 Initial session
 
@@ -1081,3 +1077,47 @@ for `claude` only.
   `--harness` is optional at the parser level.
 - `tests/test_session_selection.py` — Added.
 - `README.md`, `docs/roadmap.md` — Documented session selection.
+
+## 2026-12-10.12 Record the `--auto-select-by-pid` check for `codex` and `agy`
+
+Author: zparmley, claude-code/claude-fable-5-2
+Areas: docs, harness
+
+### Summary
+
+`zparmley` verified `--auto-select-by-pid` from inside `codex` and `agy`.
+Removed the "not verified" notes from `README.md` and `docs/roadmap.md`. No
+code changed.
+
+### Outcomes
+
+- `--auto-select-by-pid` is verified on real sessions for all three
+  harnesses.
+- Verification: `uv run pytest` passes (130 passed).
+- The documentation change is not committed.
+
+### Decisions
+
+- **D-050**: `codex` sets `CODEX_THREAD_ID` and `agy` sets
+  `ANTIGRAVITY_CONVERSATION_ID` for the commands that they run, so the links
+  of D-048 stay as they are — `zparmley` reported that
+  `--auto-select-by-pid` works from inside both harnesses. The agent did not
+  see the output. (Resolves Q-013)
+
+### Next Steps
+
+- Commit and push the documentation change of this entry when `zparmley`
+  asks.
+- `zparmley` decides what is next. The agent proposed, in this order: check
+  the count for a real `claude` session that used subagents; phase 4
+  (`--model`, `list-models`) in `docs/roadmap.md`; add a license file, because
+  the repository is public.
+- Resolve Q-012 when an `agy` session with child conversations exists to
+  inspect.
+- `zparmley`: review the agent decisions D-035 through D-039, D-041, and D-047
+  through D-049.
+
+### Changelog
+
+- `README.md`, `docs/roadmap.md` — Removed the notes that said
+  `--auto-select-by-pid` is not verified for `codex` and `agy`.
