@@ -161,3 +161,9 @@ def test_a_usage_record_with_parts_that_do_not_add_up_is_an_error(codex_session:
     codex_session.append_log([record])
     with pytest.raises(SessionError, match="line 7 has a token_usage_record"):
         harness(codex_session).get_token_usages()
+
+
+def test_an_empty_sibling_thread_log_is_skipped(codex_session: FakeCodex) -> None:
+    # A thread that has just started has a log with no line yet.
+    codex_session.log_path(CHILD).write_text("")
+    assert total(codex_session) == 1110
