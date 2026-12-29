@@ -86,6 +86,13 @@ class _Response(BaseModel):
     model: str | None
 
 
+def _has_complete_line(log: Path) -> bool:
+    """Return True if the log has at least one complete (newline-ended) line."""
+    for _ in read_lines(log):
+        return True
+    return False
+
+
 def _read_meta(log: Path) -> _Meta:
     """Read the `session_meta` record, which is the first line of a log."""
     record: dict[str, Any] | None = None
@@ -230,6 +237,10 @@ class CodexHarness:
         keyed: list[tuple[Key, _Response]] = []
         for log in self._all_logs():
             if log == self._log:
+                continue
+            if not _has_complete_line(log):
+                # A thread that has just started has no line yet, so it cannot
+                # be a child of this session yet (D-020).
                 continue
             meta = _read_meta(log)
             if meta.session_id != self._session_id:

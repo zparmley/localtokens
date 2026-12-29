@@ -18,11 +18,19 @@ def read_lines(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
     That line does not exist yet: it gets no line number (D-020).
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        data = path.read_bytes()
     except OSError as error:
         raise SessionError(f"Cannot read session log {path}: {error}") from error
-    lines = text.split("\n")[:-1]
-    for number, line in enumerate(lines, start=1):
+    # Split on the raw bytes: the unfinished last piece may end in the middle
+    # of a multibyte UTF-8 character, so it is dropped before decoding.
+    lines = data.split(b"\n")[:-1]
+    for number, raw in enumerate(lines, start=1):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise SessionError(
+                f"Session log {path} line {number} is not valid UTF-8: {error}"
+            ) from error
         try:
             record = json.loads(line)
         except json.JSONDecodeError as error:
